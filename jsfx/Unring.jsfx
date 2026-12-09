@@ -1,0 +1,593 @@
+desc:Unring - resonance ring limiter (Dietcoke audio)
+//author: Dietcoke audio
+//tags: resonance suppressor de-edger de-esser spectral dynamic
+//
+// Ordre de reglage (de haut en bas, de gauche a droite) :
+//   1. Detecteur : Ring (resonances qui trainent), De-ess (sifflantes)
+//                  ou Tame (bosses larges et lentes du timbre : honk, harsh ;
+//                  cible = le spectre de la source lisse sur ~1,5 octave)
+//   2. Canaux    : Stereo / Mid / Side / M+S
+//   3. Plage     : poignees sur le spectre (glisser l'interieur = deplacer,
+//                  double-clic sur une zone rouge = caler la plage dessus)
+//   4. Ring (ms) ou Threshold (dB) selon le detecteur
+//   5. Depth     : reduction maximale en dB
+//   6. Cut <-> Diffuse : attenuer ou disperser l'exces
+//   7. Delta     : ecouter ce qui est retire
+// Potards : glisser verticalement, Shift = fin, molette, double-clic = defaut.
+
+slider1:2500<20,20000,1>-Range Low (Hz)
+slider2:12000<20,20000,1>-Range High (Hz)
+slider3:60<10,500,1>-Ring (ms)
+slider4:9<0,24,0.5>-Depth (dB)
+slider5:0<0,1,0.01>-Cut <-> Diffuse
+slider6:0<0,3,1{Stereo,Mid,Side,M+S}>-Channels
+slider7:0<0,1,1{Off,On}>-Delta
+slider8:4<0,12,0.1>-Peak Threshold (dB)
+slider9:0.33<0.1,1,0.01>-Focus (oct)
+slider10:0<0,2,1{Ring,De-ess,Tame}>-Detector
+slider11:-8<-30,10,0.5>-De-ess Threshold (dB)
+slider12:800<100,3000,1>-Tame Speed (ms)
+
+in_pin:left input
+in_pin:right input
+out_pin:left output
+out_pin:right output
+
+@init
+N = srate > 64000 ? 4096 : 2048;
+HOP = N / 4;
+HALF = N / 2;
+pdc_delay = N;
+pdc_bot_ch = 0;
+pdc_top_ch = 2;
+
+fA = 65536;
+fB = fA + 16384;
+mbase = 131072;
+inA = mbase;
+inB = inA + 8192;
+outA = inB + 8192;
+outB = outA + 8192;
+winB = outB + 8192;
+magA = winB + 8192;
+magB = magA + 4200;
+detM = magB + 4200;
+cs = detM + 4200;
+allowA = cs + 4200;
+allowB = allowA + 4200;
+prevA = allowB + 4200;
+prevB = prevA + 4200;
+gA = prevB + 4200;
+gB = gA + 4200;
+wRange = gB + 4200;
+dispMag = wRange + 4200;
+dispGR = dispMag + 4200;
+risk = dispGR + 4200;
+run = risk + 4200;
+slowA = run + 4200;
+slowB = slowA + 4200;
+tmpS = slowB + 4200;
+memEnd = tmpS + 4200;
+
+memset(fA, 0, 32768);
+memset(mbase, 0, memEnd - mbase);
+
+i = 0;
+loop(N, winB[i] = 0.5 - 0.5 * cos(2 * $pi * i / N); i += 1;);
+k = 0;
+loop(HALF + 1, gA[k] = 1; gB[k] = 1; k += 1;);
+
+scale = 1 / (N * 1.5);
+magRef = N / 4;
+onset = 10 ^ (3 / 20);
+EDGE = 0.33;
+thrR = 10 ^ (6 / 20);
+RZ = 0.15;
+pos = 0;
+hopcnt = 0;
+active = 0;
+lastcap = 0;
+lastClick = 0;
+
+// ================= DSP =================
+
+function analyze(inbuf, fbuf) local(i, idx)
+(
+  i = 0; idx = pos;
+  loop(N,
+    fbuf[2 * i] = inbuf[idx] * winB[i];
+    fbuf[2 * i + 1] = 0;
+    idx += 1; idx >= N ? idx = 0;
+    i += 1;
+  );
+  fft(fbuf, N);
+  fft_permute(fbuf, N);
+);
+
+function synth(fbuf, outbuf) local(i, idx)
+(
+  fft_ipermute(fbuf, N);
+  ifft(fbuf, N);
+  i = 0; idx = pos;
+  loop(N,
+    outbuf[idx] += fbuf[2 * i] * winB[i] * scale;
+    idx += 1; idx >= N ? idx = 0;
+    i += 1;
+  );
+);
+
+function getmag(fbuf, mag) local(k, re, im)
+(
+  k = 0;
+  loop(HALF + 1,
+    re = fbuf[2 * k]; im = fbuf[2 * k + 1];
+    mag[k] = sqrt(re * re + im * im);
+    k += 1;
+  );
+);
+
+// Ring limiter: excess above local envelope allowed on attacks,
+// allowance decays 20 dB per Ring time. Reduction capped at Depth.
+function detect(mag, allow, prev, g) local(k, w, a, b, env, ex, al, gt, gdb)
+(
+  cs[0] = 0;
+  k = 0;
+  loop(HALF + 1, cs[k + 1] = cs[k] + mag[k]; k += 1;);
+  k = 0;
+  loop(HALF + 1,
+    wRange[k] > 0.0001 ? (
+      w = max(3, floor(k * focusW + 0.5));
+      a = max(0, k - w);
+      b = min(HALF, k + w);
+      env = thr * (cs[b + 1] - cs[a]) / (b - a + 1);
+      ex = max(0, mag[k] - env);
+      al = allow[k];
+      (ex > al && ex > prev[k] * onset) ? (al = ex) : (al *= decay);
+      allow[k] = al;
+      prev[k] = ex;
+      gt = mag[k] > 0 ? min(1, (env + min(ex, al)) / mag[k]) : 1;
+      gdb = max(20 * log10(max(gt, 0.00001)), -depth);
+      gt = 10 ^ (gdb * wRange[k] / 20);
+    ) : (
+      allow[k] = 0; prev[k] = 0; gt = 1;
+    );
+    (gt < g[k]) ? (g[k] = gt) : (g[k] += (gt - g[k]) * REL);
+    k += 1;
+  );
+);
+
+// De-ess: in-range energy vs rest of spectrum, broadband reduction
+function deess(mag, g) local(k, w, m2, ein, eout, rdb, over, grdb, gt)
+(
+  ein = 0; eout = 0;
+  k = 1;
+  loop(HALF,
+    m2 = mag[k] * mag[k];
+    w = wRange[k];
+    ein += m2 * w;
+    (k * binHz > 80) ? (eout += m2 * (1 - w));
+    k += 1;
+  );
+  rdb = 10 * log10(max(ein, 1e-20) / max(eout, 1e-20));
+  over = ein > (magRef * 0.001) ^ 2 ? max(0, rdb - dthr) : 0;
+  grdb = -min(depth, over);
+  k = 0;
+  loop(HALF + 1,
+    gt = 10 ^ (grdb * wRange[k] / 20);
+    (gt < g[k]) ? (g[k] = gt) : (g[k] += (gt - g[k]) * REL);
+    k += 1;
+  );
+);
+
+// Tame: slow spectrum, broad bumps (+-1/6 oct mean) above the source's own
+// smooth curve (+-0.75 oct mean, log domain) are cut, capped at Depth.
+function tame(mag, slow, g) local(k, a, b, mid, env, bdb, gdb, gt)
+(
+  k = 0;
+  loop(HALF + 1,
+    slow[k] = slow[k] * SLOWC + mag[k] * mag[k] * (1 - SLOWC);
+    tmpS[k] = 0.5 * log(max(slow[k], 1e-18));
+    k += 1;
+  );
+  cs[0] = 0;
+  k = 0;
+  loop(HALF + 1, cs[k + 1] = cs[k] + tmpS[k]; k += 1;);
+  k = 0;
+  loop(HALF + 1,
+    (wRange[k] > 0.0001 && slow[k] > (magRef * 0.0003) ^ 2) ? (
+      a = max(0, floor(k * 0.891)); b = min(HALF, max(a + 2, ceil(k * 1.122)));
+      mid = (cs[b + 1] - cs[a]) / (b - a + 1);
+      a = max(0, floor(k * 0.595)); b = min(HALF, max(a + 8, ceil(k * 1.682)));
+      env = (cs[b + 1] - cs[a]) / (b - a + 1);
+      bdb = (mid - env) * 8.6859;
+      gdb = -min(depth, max(0, bdb - 1));
+      gt = 10 ^ (gdb * wRange[k] / 20);
+    ) : (
+      gt = 1;
+    );
+    g[k] += (gt - g[k]) * 0.5;
+    k += 1;
+  );
+);
+
+function run_det(mag, allow, prev, slow, g)
+(
+  detMode == 1 ? deess(mag, g) :
+  detMode == 2 ? tame(mag, slow, g) :
+  detect(mag, allow, prev, g);
+);
+
+// Red zones: bins staying peaky longer than Ring, averaged over ~3 s
+function risk_update(mag) local(k, w, a, b, env, hit)
+(
+  cs[0] = 0;
+  k = 0;
+  loop(HALF + 1, cs[k + 1] = cs[k] + mag[k]; k += 1;);
+  k = 0;
+  loop(HALF + 1,
+    w = max(3, floor(k * focusW + 0.5));
+    a = max(0, k - w);
+    b = min(HALF, k + w);
+    env = thrR * (cs[b + 1] - cs[a]) / (b - a + 1);
+    (mag[k] > env && mag[k] > magRef * 0.001 && k * binHz > 60) ? (run[k] += 1) : (run[k] = 0);
+    hit = run[k] > ringFrames;
+    risk[k] = risk[k] * RISKC + hit * (1 - RISKC);
+    k += 1;
+  );
+);
+
+function apply(fbuf, g, mag) local(k, ge, re, im, yr, yi, r, ph, kk)
+(
+  k = 0;
+  loop(HALF + 1,
+    ge = (k > 0 && k < HALF) ? (g[k - 1] + 2 * g[k] + g[k + 1]) * 0.25 : g[k];
+    re = fbuf[2 * k]; im = fbuf[2 * k + 1];
+    yr = re * ge; yi = im * ge;
+    (diffAmt > 0 && k > 0 && k < HALF) ? (
+      r = mag[k] * (1 - ge) * diffAmt;
+      ph = rand(2 * $pi);
+      yr += r * cos(ph);
+      yi += r * sin(ph);
+    );
+    deltaOn ? (yr = re - yr; yi = im - yi;);
+    fbuf[2 * k] = yr;
+    fbuf[2 * k + 1] = yi;
+    (k > 0 && k < HALF) ? (
+      kk = N - k;
+      fbuf[2 * kk] = yr;
+      fbuf[2 * kk + 1] = -yi;
+    );
+    k += 1;
+  );
+);
+
+function process_frame() local(k, procM, procS, gs, mm)
+(
+  analyze(inA, fA);
+  analyze(inB, fB);
+  getmag(fA, magA);
+  getmag(fB, magB);
+  mode == 0 ? (
+    k = 0;
+    loop(HALF + 1, detM[k] = sqrt((magA[k] * magA[k] + magB[k] * magB[k]) * 0.5); k += 1;);
+    run_det(detM, allowA, prevA, slowA, gA);
+    apply(fA, gA, magA);
+    apply(fB, gA, magB);
+    procM = 1; procS = 0;
+    risk_update(detM);
+  ) : (
+    procM = (mode == 1 || mode == 3);
+    procS = (mode == 2 || mode == 3);
+    procM ? (run_det(magA, allowA, prevA, slowA, gA); apply(fA, gA, magA);) : (deltaOn ? memset(fA, 0, 2 * N););
+    procS ? (run_det(magB, allowB, prevB, slowB, gB); apply(fB, gB, magB);) : (deltaOn ? memset(fB, 0, 2 * N););
+    risk_update(procM ? magA : magB);
+  );
+  synth(fA, outA);
+  synth(fB, outB);
+  k = 0;
+  loop(HALF + 1,
+    mm = mode == 0 ? detM[k] : (procM ? magA[k] : magB[k]);
+    dispMag[k] = dispMag[k] * 0.8 + mm * 0.2;
+    gs = 1;
+    procM ? (gs = gA[k]);
+    (procS && gB[k] < gs) ? (gs = gB[k]);
+    dispGR[k] = dispGR[k] * 0.7 + 20 * log10(max(gs, 0.0001)) * 0.3;
+    k += 1;
+  );
+);
+
+// ================= UI helpers =================
+
+function fx(f) ( GL + log(f / 20) / log(1000) * GPW; );
+function xf(x) ( 20 * 1000 ^ ((x - GL) / GPW); );
+function interp(arr, f) local(kf, k0, fr)
+(
+  kf = f / binHz; k0 = floor(kf); fr = kf - k0;
+  k0 >= HALF ? (k0 = HALF - 1; fr = 1;);
+  arr[k0] * (1 - fr) + arr[k0 + 1] * fr;
+);
+function clamp01(v) ( min(1, max(0, v)); );
+function touch(mask) ( sliderchange(mask); slider_automate(mask); );
+function ctext(x, y, str) local(tw, th)
+(
+  gfx_measurestr(str, tw, th);
+  gfx_x = x - tw / 2; gfx_y = y;
+  gfx_drawstr(str);
+);
+function inRect(x, y, w, h) ( mouse_x >= x && mouse_x < x + w && mouse_y >= y && mouse_y < y + h; );
+function inCircle(cx, cy, r) ( (mouse_x - cx) ^ 2 + (mouse_y - cy) ^ 2 <= r * r; );
+
+// segmented selector button, returns 1 on click
+function btn(x, y, w, h, str, on) local(tw, th)
+(
+  on ? gfx_set(0.3, 0.85, 0.95, 1) : gfx_set(0.2, 0.2, 0.2, 1);
+  gfx_rect(x, y, w - 1, h);
+  on ? gfx_set(0.04, 0.04, 0.04, 1) : gfx_set(0.75, 0.75, 0.75, 1);
+  gfx_measurestr(str, tw, th);
+  gfx_x = x + (w - 1 - tw) / 2; gfx_y = y + (h - th) / 2;
+  gfx_drawstr(str);
+  clickDown && inRect(x, y, w, h);
+);
+
+function knob(cx, cy, r, v) local(a0, a1, a, i)
+(
+  a0 = -2.356; a1 = 2.356; a = a0 + v * (a1 - a0);
+  gfx_set(0.16, 0.16, 0.16, 1); gfx_circle(cx, cy, r - 6, 1, 1);
+  gfx_set(0.28, 0.28, 0.28, 1);
+  i = 0; loop(3, gfx_arc(cx, cy, r - i, a0, a1, 1); i += 1;);
+  gfx_set(0.3, 0.85, 0.95, 1);
+  v > 0.002 ? (i = 0; loop(3, gfx_arc(cx, cy, r - i, a0, a, 1); i += 1;););
+  gfx_set(0.92, 0.92, 0.92, 1);
+  gfx_line(cx + sin(a) * 4, cy - cos(a) * 4, cx + sin(a) * (r - 8), cy - cos(a) * (r - 8), 1);
+);
+
+// knob value setters (normalized 0..1 -> parameter)
+function set_k1(v)
+(
+  v = clamp01(v);
+  detMode == 1 ? (slider11 = floor((v * 40 - 30) * 2 + 0.5) / 2; touch(1024);) :
+  detMode == 2 ? (slider12 = floor(100 * 30 ^ v + 0.5); touch(2048);) :
+                 (slider3 = floor(10 * 50 ^ v + 0.5); touch(4););
+);
+function set_k2(v) ( slider4 = floor(clamp01(v) * 48 + 0.5) / 2; touch(8); );
+function set_fd(v) ( slider5 = floor(clamp01(v) * 100 + 0.5) / 100; touch(16); );
+
+@block
+rLo = max(20, min(slider1, slider2 * 0.9));
+rHi = min(20000, max(slider2, rLo * 1.1));
+binHz = srate / N;
+decay = 10 ^ (-(HOP / srate) / (max(slider3, 1) / 1000));
+REL = 1 - exp(-(HOP / srate) / 0.04);
+depth = slider4;
+diffAmt = slider5;
+mode = slider6;
+deltaOn = slider7;
+thr = 10 ^ (slider8 / 20);
+focusW = 2 ^ (slider9 / 2) - 1;
+detMode = slider10;
+dthr = slider11;
+ringFrames = (max(slider3, 1) / 1000) / (HOP / srate);
+SLOWC = exp(-(HOP / srate) / (max(slider12, 50) / 1000));
+RISKC = exp(-(HOP / srate) / 3);
+k = 0;
+loop(HALF + 1,
+  f = max(k * binHz, 1);
+  wa = min(1, max(0, (log(f / rLo) / log(2) + EDGE * 0.5) / EDGE));
+  wb = min(1, max(0, (log(rHi / f) / log(2) + EDGE * 0.5) / EDGE));
+  wRange[k] = wa * wb;
+  k += 1;
+);
+
+@sample
+mode == 0 ? (c0 = spl0; c1 = spl1;) : (c0 = (spl0 + spl1) * 0.5; c1 = (spl0 - spl1) * 0.5;);
+inA[pos] = c0;
+inB[pos] = c1;
+o0 = outA[pos];
+o1 = outB[pos];
+outA[pos] = 0;
+outB[pos] = 0;
+mode == 0 ? (spl0 = o0; spl1 = o1;) : (spl0 = o0 + o1; spl1 = o0 - o1;);
+pos += 1;
+pos >= N ? pos = 0;
+hopcnt += 1;
+hopcnt >= HOP ? (hopcnt = 0; process_frame(););
+
+@gfx 720 400
+gfx_setfont(1, "Arial", 13);
+gfx_set(0.08, 0.08, 0.08, 1);
+gfx_rect(0, 0, gfx_w, gfx_h);
+
+GL = 40; GR = gfx_w - 14; GT = 46; GB = gfx_h - 128;
+GPW = GR - GL; GPH = GB - GT;
+
+cap = mouse_cap & 1;
+clickDown = cap && !lastcap;
+fine = (mouse_cap & 8) ? 0.2 : 1;
+dbl = 0;
+clickDown ? (now = time_precise(); dbl = now - lastClick < 0.3; lastClick = dbl ? 0 : now;);
+!cap ? active = 0;
+
+// ---------- 1. detector  /  2. channels
+btn(GL, 10, 58, 24, "Ring", detMode == 0) ? (slider10 = 0; detMode = 0; touch(512););
+btn(GL + 58, 10, 58, 24, "De-ess", detMode == 1) ? (slider10 = 1; detMode = 1; touch(512););
+btn(GL + 116, 10, 58, 24, "Tame", detMode == 2) ? (slider10 = 2; detMode = 2; touch(512););
+bx = GL + 196;
+btn(bx, 10, 58, 24, "Stereo", mode == 0) ? (slider6 = 0; mode = 0; touch(32););
+btn(bx + 58, 10, 58, 24, "Mid", mode == 1) ? (slider6 = 1; mode = 1; touch(32););
+btn(bx + 116, 10, 58, 24, "Side", mode == 2) ? (slider6 = 2; mode = 2; touch(32););
+btn(bx + 174, 10, 58, 24, "M+S", mode == 3) ? (slider6 = 3; mode = 3; touch(32););
+
+// ---------- bottom controls geometry
+cy = GB + 62; KR = 24;
+k1x = GL + 30; k2x = GL + 120;
+fd0 = GL + 190; fd1 = GR - 100;
+dlx = GR - 74;
+
+n1 = detMode == 1 ? (slider11 + 30) / 40 : detMode == 2 ? log(max(slider12, 100) / 100) / log(30) : log(max(slider3, 10) / 10) / log(50);
+n2 = slider4 / 24;
+
+// ---------- mouse: controls
+clickDown ? (
+  inCircle(k1x, cy, KR + 4) ? (
+    dbl ? (detMode == 1 ? (slider11 = -8; touch(1024);) : detMode == 2 ? (slider12 = 800; touch(2048);) : (slider3 = 60; touch(4););)
+        : (active = 10; dy0 = mouse_y; dv0 = n1;);
+  );
+  inCircle(k2x, cy, KR + 4) ? (
+    dbl ? (slider4 = 9; touch(8);) : (active = 11; dy0 = mouse_y; dv0 = n2;);
+  );
+  (mouse_x >= fd0 - 8 && mouse_x <= fd1 + 8 && abs(mouse_y - cy) < 14) ? (
+    dbl ? (slider5 = 0; touch(16);) : (active = 12;);
+  );
+);
+active == 10 ? set_k1(dv0 + (dy0 - mouse_y) / 160 * fine);
+active == 11 ? set_k2(dv0 + (dy0 - mouse_y) / 160 * fine);
+active == 12 ? set_fd((mouse_x - fd0) / (fd1 - fd0));
+mouse_wheel ? (
+  st = mouse_wheel / 120 * 0.03 * fine;
+  inCircle(k1x, cy, KR + 6) ? set_k1(n1 + st);
+  inCircle(k2x, cy, KR + 6) ? set_k2(n2 + st);
+  (mouse_x >= fd0 - 8 && mouse_x <= fd1 + 8 && abs(mouse_y - cy) < 16) ? set_fd(slider5 + st);
+  mouse_wheel = 0;
+);
+
+// ---------- mouse: 3. range on the display
+(clickDown && mouse_y > GT && mouse_y < GB && mouse_x > GL - 6 && mouse_x < GR + 6) ? (
+  xl = fx(rLo); xh = fx(rHi);
+  dbl ? (
+    kc = min(HALF - 1, max(1, floor(xf(mouse_x) / binHz + 0.5)));
+    risk[kc] > RZ ? (
+      ka = kc;
+      while((ka > 1 && risk[ka - 1] > RZ * 0.5) ? (ka -= 1; 1) : 0;);
+      kb = kc;
+      while((kb < HALF - 1 && risk[kb + 1] > RZ * 0.5) ? (kb += 1; 1) : 0;);
+      nl = max(20, ka * binHz * 0.89);
+      nh = min(20000, max(kb * binHz * 1.12, nl * 1.1));
+      slider1 = floor(nl + 0.5); slider2 = floor(nh + 0.5);
+      touch(1); touch(2);
+      active = 0;
+    );
+  ) : (
+    abs(mouse_x - xl) < 8 ? active = 1 :
+    abs(mouse_x - xh) < 8 ? active = 2 :
+    (mouse_x > xl && mouse_x < xh) ? (active = 3; dragx0 = mouse_x; dlo0 = rLo; dhi0 = rHi;);
+  );
+);
+mx = min(GR, max(GL, mouse_x));
+active == 1 ? (slider1 = floor(min(max(20, xf(mx)), rHi * 0.9) + 0.5); touch(1););
+active == 2 ? (slider2 = floor(max(min(20000, xf(mx)), rLo * 1.1) + 0.5); touch(2););
+active == 3 ? (
+  ratio = 1000 ^ ((mouse_x - dragx0) / GPW);
+  nl = dlo0 * ratio; nh = dhi0 * ratio;
+  (nl >= 20 && nh <= 20000) ? (slider1 = floor(nl + 0.5); slider2 = floor(nh + 0.5); touch(1); touch(2););
+);
+rLo = max(20, min(slider1, slider2 * 0.9));
+rHi = min(20000, max(slider2, rLo * 1.1));
+lastcap = cap;
+
+// ---------- display: grid
+gfx_set(0.11, 0.11, 0.11, 1);
+gfx_rect(GL, GT, GPW, GPH);
+d = 10;
+loop(4,
+  d >= 100 ? (gfx_set(1, 1, 1, 0.12); gfx_line(fx(d), GT, fx(d), GB););
+  gfx_set(1, 1, 1, 0.05);
+  d * 2 <= 20000 ? gfx_line(fx(d * 2), GT, fx(d * 2), GB);
+  d * 5 <= 20000 ? gfx_line(fx(d * 5), GT, fx(d * 5), GB);
+  d *= 10;
+);
+gfx_set(1, 1, 1, 0.05);
+db = 24; loop(3, y = GT + db / 90 * GPH; gfx_line(GL, y, GR, y); db += 24;);
+gfx_set(0.55, 0.55, 0.55, 1);
+ctext(fx(100), GB + 3, "100");
+ctext(fx(1000), GB + 3, "1k");
+ctext(fx(10000), GB + 3, "10k");
+
+// range shading
+xl = fx(rLo); xh = fx(rHi);
+gfx_set(0.2, 0.7, 0.8, 0.10);
+gfx_rect(xl, GT, xh - xl, GPH);
+
+// red zones
+x = GL; rmax = 0; fmax = 0;
+loop(GPW + 1,
+  f = xf(x);
+  r = interp(risk, f);
+  r > RZ ? (
+    gfx_set(0.95, 0.12, 0.12, min(0.45, r * 0.7));
+    gfx_line(x, GT, x, GB);
+  );
+  r > rmax ? (rmax = r; fmax = f;);
+  x += 1;
+);
+
+// gain reduction from the top
+x = GL;
+gfx_set(1, 0.55, 0.15, 0.55);
+loop(GPW + 1,
+  gr = interp(dispGR, xf(x));
+  gr < -0.05 ? (
+    y = GT + min(1, -gr / 24) * GPH * 0.6;
+    gfx_line(x, GT, x, y);
+  );
+  x += 1;
+);
+
+// spectrum
+gfx_set(0.8, 0.8, 0.8, 0.9);
+x = GL; first = 1;
+loop(GPW + 1,
+  m = interp(dispMag, xf(x));
+  db = 20 * log10(max(m / magRef, 0.00001));
+  y = GT + min(1, max(0, -db / 90)) * GPH;
+  first ? (gfx_x = x; gfx_y = y; first = 0;) : gfx_lineto(x, y, 1);
+  x += 1;
+);
+
+// handles
+gfx_set(0.3, 0.85, 0.95, 0.95);
+gfx_line(xl, GT, xl, GB);
+gfx_line(xh, GT, xh, GB);
+gfx_rect(xl - 4, GT, 8, 16);
+gfx_rect(xh - 4, GT, 8, 16);
+sprintf(#rng, "%d - %d Hz", rLo, rHi);
+gfx_measurestr(#rng, tw, th);
+gfx_x = GR - tw - 6; gfx_y = GT + 4;
+gfx_drawstr(#rng);
+
+rmax > RZ ? (
+  sprintf(#zone, "Zone: %d Hz", fmax);
+  gfx_set(1, 0.35, 0.35, 1);
+  gfx_x = GL + 6; gfx_y = GT + 4;
+  gfx_drawstr(#zone);
+);
+
+// ---------- 4. ring / threshold   5. depth
+n1 = detMode == 1 ? (slider11 + 30) / 40 : detMode == 2 ? log(max(slider12, 100) / 100) / log(30) : log(max(slider3, 10) / 10) / log(50);
+n2 = slider4 / 24;
+knob(k1x, cy, KR, n1);
+knob(k2x, cy, KR, n2);
+gfx_set(0.85, 0.85, 0.85, 1);
+detMode == 1 ? (ctext(k1x, cy + KR + 6, "Threshold"); sprintf(#v1, "%.1f dB", slider11);) :
+detMode == 2 ? (ctext(k1x, cy + KR + 6, "Speed"); sprintf(#v1, "%d ms", slider12);) :
+               (ctext(k1x, cy + KR + 6, "Ring"); sprintf(#v1, "%d ms", slider3););
+ctext(k2x, cy + KR + 6, "Depth");
+sprintf(#v2, "%.1f dB", slider4);
+gfx_set(0.55, 0.55, 0.55, 1);
+ctext(k1x, cy + KR + 22, #v1);
+ctext(k2x, cy + KR + 22, #v2);
+
+// ---------- 6. cut <-> diffuse (no number)
+gfx_set(0.25, 0.25, 0.25, 1);
+gfx_rect(fd0, cy - 2, fd1 - fd0, 4);
+tx = fd0 + slider5 * (fd1 - fd0);
+gfx_set(0.3, 0.85, 0.95, 1);
+gfx_rect(fd0, cy - 2, tx - fd0, 4);
+gfx_set(0.92, 0.92, 0.92, 1);
+gfx_rect(tx - 5, cy - 11, 10, 22);
+gfx_set(0.85, 0.85, 0.85, 1);
+gfx_x = fd0; gfx_y = cy + KR + 6; gfx_drawstr("Cut");
+gfx_measurestr("Diffuse", tw, th);
+gfx_x = fd1 - tw; gfx_y = cy + KR + 6; gfx_drawstr("Diffuse");
+
+// ---------- 7. delta
+btn(dlx, cy - 12, 74, 24, "Delta", deltaOn) ? (slider7 = !slider7; deltaOn = slider7; touch(64););
