@@ -14,6 +14,12 @@ const char* detTip[3] = {
     "Tame. Correction lente des bosses larges du timbre (honk, harshness), par rapport à la propre courbe de la source "
     "lissée sur une octave et demie : la pente générale et le caractère restent. Ne touche pas les résonances étroites (mode Ring)."
 };
+const char* srcName[2] = { "Mix", "Solo" };
+const char* srcTip[2] = {
+    "Mix : chaque fréquence est comparée à la moyenne de sa bande. Pour les mix, les bus et tout ce qui joue plusieurs sons à la fois.",
+    "Solo : chaque pic est comparé aux pics voisins. Pour une voix ou un instrument seul : ses harmoniques ne sont plus prises pour des "
+    "résonances, seule celle qui dépasse des autres est traitée. Agit sur Ring et sur les zones rouges."
+};
 const char* chanName[4] = { "Stereo", "Mid", "Side", "M+S" };
 const char* chanTip[4] = {
     "Stéréo liée : même correction sur les deux canaux, détectée sur l'ensemble.",
@@ -279,6 +285,14 @@ UnringView::UnringView (UnringProcessor& p) : proc (p), spectrum (p)
         detBtn[i].onClick = [this, i] { setParam ("detector", (float) i); };
         addAndMakeVisible (detBtn[i]);
     }
+    for (int i = 0; i < 2; ++i)
+    {
+        srcBtn[i].setButtonText (srcName[i]);
+        srcBtn[i].setTooltip (fr (srcTip[i]));
+        srcBtn[i].setConnectedEdges (i == 0 ? juce::Button::ConnectedOnRight : juce::Button::ConnectedOnLeft);
+        srcBtn[i].onClick = [this, i] { setParam ("source", (float) i); };
+        addAndMakeVisible (srcBtn[i]);
+    }
     for (int i = 0; i < 4; ++i)
     {
         chanBtn[i].setButtonText (chanName[i]);
@@ -380,10 +394,12 @@ void UnringView::resized()
 
     // 1-2: what to hunt, on which channels
     detectPanel = { 20, 70, 880, 96 };
-    detCol = { 36, 100, 306, 14 };
-    chanCol = { 378, 100, 506, 14 };
-    for (int i = 0; i < 3; ++i) detBtn[i].setBounds (detCol.getX() + i * 100, 122, 100, 28);
-    for (int i = 0; i < 4; ++i) chanBtn[i].setBounds (chanCol.getX() + i * 88, 122, 88, 28);
+    detCol = { 36, 100, 276, 14 };
+    srcCol = { 336, 100, 168, 14 };
+    chanCol = { 528, 100, 356, 14 };
+    for (int i = 0; i < 3; ++i) detBtn[i].setBounds (detCol.getX() + i * 92, 122, 92, 28);
+    for (int i = 0; i < 2; ++i) srcBtn[i].setBounds (srcCol.getX() + i * 84, 122, 84, 28);
+    for (int i = 0; i < 4; ++i) chanBtn[i].setBounds (chanCol.getX() + i * 86, 122, 86, 28);
 
     // 3: where
     spectrumPanel = { 20, 178, 880, 254 };
@@ -404,6 +420,8 @@ void UnringView::timerCallback()
     const int det = juce::jlimit (0, 2, (int) param ("detector")), ch = juce::jlimit (0, 3, (int) param ("channels"));
     for (int i = 0; i < 3; ++i) detBtn[i].setToggleState (i == det, juce::dontSendNotification);
     for (int i = 0; i < 4; ++i) chanBtn[i].setToggleState (i == ch, juce::dontSendNotification);
+    const int src = juce::jlimit (0, 1, (int) param ("source"));
+    for (int i = 0; i < 2; ++i) srcBtn[i].setToggleState (i == src, juce::dontSendNotification);
     if (det != ctxDetector) attachContextKnob (det);
 
     const bool tips = param ("tips") > 0.5f;
@@ -470,6 +488,7 @@ void UnringView::paint (juce::Graphics& g)
 
     drawPanel (g, detectPanel, fr ("DÉTECTION"));
     caption (g, detCol, fr ("DÉTECTEUR"));
+    caption (g, srcCol, "SOURCE");
     caption (g, chanCol, "CANAUX");
 
     drawPanel (g, spectrumPanel, "SPECTRE", fr ("poignées : plage  ·  double-clic sur une zone rouge : y caler la plage"));

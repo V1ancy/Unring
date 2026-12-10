@@ -71,7 +71,7 @@ private:
     UnringProcessor& proc;
     UnringLook lnf;
 
-    juce::TextButton detBtn[3], chanBtn[4], bypassBtn { "Bypass" };
+    juce::TextButton detBtn[3], srcBtn[2], chanBtn[4], bypassBtn { "Bypass" };
     juce::ToggleButton tipsBtn, deltaBtn;
     juce::Slider ctxKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox },
                  depthKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox },
@@ -83,7 +83,7 @@ private:
 
     int ctxDetector = -1;
     juce::String ctxId, ctxTitle;
-    juce::Rectangle<int> detectPanel, spectrumPanel, treatPanel, detCol, chanCol, faderCol, deltaCol;
+    juce::Rectangle<int> detectPanel, spectrumPanel, treatPanel, detCol, srcCol, chanCol, faderCol, deltaCol;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UnringView)
 };

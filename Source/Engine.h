@@ -11,6 +11,9 @@
 //            down to the threshold.
 //   Tame   - slow spectrum; broad bumps (+-1/6 oct) above the source's own
 //            smooth curve (+-3/4 oct, log domain) are cut.
+// Source (Ring and red zones): Mix compares a bin with the mean of its band, Solo with the
+// neighbouring peaks, so the harmonics of a single voice are left alone. Empty bins are left out
+// of every comparison, and nothing is reduced below -60 dBFS RMS (silence gate).
 // Every reduction is capped at Depth. Cut <-> Diffuse: removed energy is either
 // dropped or re-injected with a random phase.
 #pragma once
@@ -82,12 +85,13 @@ class Engine
 public:
     enum Detector { ring = 0, deess = 1, tame = 2 };
     enum Channels { stereo = 0, mid = 1, side = 2, midSide = 3 };
+    enum Source { mix = 0, solo = 1 };
     static constexpr int maxBins = 4097;
 
     struct Params
     {
         double lo = 2500, hi = 12000;
-        int detector = ring, channels = stereo;
+        int detector = ring, channels = stereo, source = mix;
         double ringMs = 60, deessThrDb = -8, speedMs = 800, depthDb = 9, diffuse = 0;
         bool delta = false, bypass = false;
     };
@@ -124,6 +128,12 @@ public:
         }
         det.assign ((size_t) half + 1, 0.0f);
         cs.assign ((size_t) half + 2, 0.0);
+        cc.assign ((size_t) half + 2, 0);
+        lvl.assign ((size_t) half + 1, 0.0f);
+        lg.assign ((size_t) half + 2, 0);
+        for (int i = 2; i <= half + 1; ++i) lg[(size_t) i] = lg[(size_t) i / 2] + 1;
+        st.assign ((size_t) lg[(size_t) half + 1] + 1, std::vector<float> ((size_t) half + 1, 0.0f));
+        contentFloor = magRef * std::pow (10.0f, -110.0f / 20.0f);
         tmp.assign ((size_t) half + 1, 0.0f);
         wRange.assign ((size_t) half + 1, 0.0f);
         run.assign ((size_t) half + 1, 0);
@@ -220,11 +230,15 @@ private:
     {
         auto& s = spec[c];
         int idx = pos;
+        double e = 0.0;
         for (int i = 0; i < N; ++i)
         {
-            s[(size_t) i] = cpx (in[c][(size_t) idx] * win[(size_t) i], 0.0f);
+            const float x = in[c][(size_t) idx];
+            e += (double) x * x;
+            s[(size_t) i] = cpx (x * win[(size_t) i], 0.0f);
             if (++idx >= N) idx = 0;
         }
+        meanSq[c] = e / N;
         fft.run (s.data(), false);
         for (int k = 0; k <= half; ++k) mag[c][(size_t) k] = std::abs (s[(size_t) k]);
     }
@@ -241,13 +255,68 @@ private:
         }
     }
 
-    void prefix (const std::vector<float>& v)
+    // Prefix sums over bins that hold content only: empty bins (above the cutoff of an MP3 or a
+    // filtered sample, for instance) are left out of every comparison, so the edge of a cutoff
+    // is not mistaken for a peak.
+    void prefix (const std::vector<float>& v, const std::vector<float>& level)
     {
         cs[0] = 0.0;
-        for (int k = 0; k <= half; ++k) cs[(size_t) k + 1] = cs[(size_t) k] + v[(size_t) k];
+        cc[0] = 0;
+        for (int k = 0; k <= half; ++k)
+        {
+            const bool has = level[(size_t) k] > contentFloor;
+            cs[(size_t) k + 1] = cs[(size_t) k] + (has ? v[(size_t) k] : 0.0f);
+            cc[(size_t) k + 1] = cc[(size_t) k] + (has ? 1 : 0);
+        }
     }
 
-    double mean (int a, int b) const { return (cs[(size_t) b + 1] - cs[(size_t) a]) / (b - a + 1); }
+    // mean over the content bins of [a, b]; false when there are none
+    bool mean (int a, int b, double& out) const
+    {
+        const int n = cc[(size_t) b + 1] - cc[(size_t) a];
+        if (n <= 0) return false;
+        out = (cs[(size_t) b + 1] - cs[(size_t) a]) / n;
+        return true;
+    }
+
+    void buildMax (const std::vector<float>& m)
+    {
+        st[0] = m;
+        for (size_t j = 1; j < st.size(); ++j)
+        {
+            const int w = 1 << (j - 1);
+            for (int i = 0; i + 2 * w - 1 <= half; ++i)
+                st[j][(size_t) i] = std::max (st[j - 1][(size_t) i], st[j - 1][(size_t) (i + w)]);
+        }
+    }
+
+    float rangeMax (int a, int b) const
+    {
+        const int j = lg[(size_t) (b - a + 1)];
+        return std::max (st[(size_t) j][(size_t) a], st[(size_t) j][(size_t) (b - (1 << j) + 1)]);
+    }
+
+    // Level a bin is compared with (before the threshold). Mix: mean of the band around it.
+    // Solo: the highest peaks just below and just above it, so that ordinary harmonics of a
+    // single voice, separated by valleys, are only reduced when one stands out from its neighbours.
+    // Needs prefix (m, m) and buildMax (m). Returns false when there is nothing to compare with.
+    bool surround (int k, double& env) const
+    {
+        const int hw = std::max (3, (int) std::lround (k * focusW));
+        if (p.source != solo)
+            return mean (std::max (0, k - hw), std::min (half, k + hw), env);
+
+        const int span = std::max (2 * hw, 4);
+        double sum = 0.0;
+        int n = 0;
+        const int la = std::max (0, k - hw - span), lb = k - hw - 1;
+        if (lb >= la) { const float v = rangeMax (la, lb); if (v > contentFloor) { sum += v; ++n; } }
+        const int ua = k + hw + 1, ub = std::min (half, k + hw + span);
+        if (ub >= ua) { const float v = rangeMax (ua, ub); if (v > contentFloor) { sum += v; ++n; } }
+        if (n == 0) return false;
+        env = sum / n;
+        return true;
+    }
 
     void smoothGain (std::vector<float>& g, int k, float gt)
     {
@@ -260,16 +329,16 @@ private:
         auto& al = allow[c];
         auto& pv = prev[c];
         auto& g = gain[c];
-        prefix (m);
+        prefix (m, m);
+        if (p.source == solo) buildMax (m);
         for (int k = 0; k <= half; ++k)
         {
             float gt = 1.0f;
             const float w = wRange[(size_t) k];
-            if (w > 0.0001f)
+            double sur = 0.0;
+            if (w > 0.0001f && gateOpen && m[(size_t) k] > contentFloor && surround (k, sur))
             {
-                const int hw = std::max (3, (int) std::lround (k * focusW));
-                const int a = std::max (0, k - hw), b = std::min (half, k + hw);
-                const float env = peakThr * (float) mean (a, b);
+                const float env = peakThr * (float) sur;
                 const float ex = std::max (0.0f, m[(size_t) k] - env);
                 float allowance = al[(size_t) k];
                 if (ex > allowance && ex > pv[(size_t) k] * onset) allowance = ex;
@@ -282,7 +351,7 @@ private:
             }
             else
             {
-                al[(size_t) k] = 0.0f;
+                al[(size_t) k] *= decay;
                 pv[(size_t) k] = 0.0f;
             }
             smoothGain (g, k, gt);
@@ -302,7 +371,7 @@ private:
         }
         const double rdb = 10.0 * std::log10 (std::max (ein, 1e-20) / std::max (eout, 1e-20));
         const double gate = (double) magRef * 0.001;
-        const double over = ein > gate * gate ? std::max (0.0, rdb - dthr) : 0.0;
+        const double over = (gateOpen && ein > gate * gate) ? std::max (0.0, rdb - dthr) : 0.0;
         const float grdb = (float) -std::min ((double) depth, over);
         for (int k = 0; k <= half; ++k)
             smoothGain (g, k, std::pow (10.0f, grdb * wRange[(size_t) k] / 20.0f));
@@ -316,24 +385,28 @@ private:
         {
             sl[(size_t) k] = sl[(size_t) k] * slowC + m[(size_t) k] * m[(size_t) k] * (1.0f - slowC);
             tmp[(size_t) k] = 0.5f * std::log (std::max (sl[(size_t) k], 1e-18f));
+            lvl[(size_t) k] = std::sqrt (sl[(size_t) k]);
         }
-        prefix (tmp);
+        prefix (tmp, lvl);
         const float gate = magRef * 0.0003f;
         for (int k = 0; k <= half; ++k)
         {
             float gt = 1.0f;
             const float w = wRange[(size_t) k];
-            if (w > 0.0001f && sl[(size_t) k] > gate * gate)
+            if (w > 0.0001f && gateOpen && sl[(size_t) k] > gate * gate)
             {
                 int a = std::max (0, (int) std::floor (k * 0.891));
                 int b = std::min (half, std::max (a + 2, (int) std::ceil (k * 1.122)));
-                const double midv = mean (a, b);
+                double midv = 0.0, env = 0.0;
+                const bool okMid = mean (a, b, midv);
                 a = std::max (0, (int) std::floor (k * 0.595));
                 b = std::min (half, std::max (a + 8, (int) std::ceil (k * 1.682)));
-                const double env = mean (a, b);
+                if (okMid && mean (a, b, env))
+                {
                 const float bdb = (float) ((midv - env) * 8.6858896);
                 const float gdb = -std::min (depth, std::max (0.0f, bdb - 1.0f));
                 gt = std::pow (10.0f, gdb * w / 20.0f);
+                }
             }
             g[(size_t) k] += (gt - g[(size_t) k]) * 0.5f;
         }
@@ -348,14 +421,14 @@ private:
 
     void updateRisk (const std::vector<float>& m)
     {
-        prefix (m);
+        prefix (m, m);
+        if (p.source == solo) buildMax (m);
         const float level = magRef * 0.001f;
         for (int k = 0; k <= half; ++k)
         {
-            const int hw = std::max (3, (int) std::lround (k * focusW));
-            const int a = std::max (0, k - hw), b = std::min (half, k + hw);
-            const float env = riskThr * (float) mean (a, b);
-            if (m[(size_t) k] > env && m[(size_t) k] > level && k * binHz > 60.0) ++run[(size_t) k];
+            double sur = 0.0;
+            const bool has = gateOpen && m[(size_t) k] > level && k * binHz > 60.0 && surround (k, sur);
+            if (has && m[(size_t) k] > riskThr * (float) sur) ++run[(size_t) k];
             else run[(size_t) k] = 0;
             const float hit = run[(size_t) k] > ringFrames ? 1.0f : 0.0f;
             risk[(size_t) k] = risk[(size_t) k] * riskC + hit * (1.0f - riskC);
@@ -395,9 +468,12 @@ private:
         analyze (0);
         analyze (1);
 
+        // silence gate: below -60 dBFS RMS nothing is reduced (the sound is still delayed)
+        auto open = [] (double ms) { return ms > 1e-6; };
         bool procM = true, procS = false;
         if (p.channels == stereo)
         {
+            gateOpen = open (meanSq[0] + meanSq[1]);
             for (int k = 0; k <= half; ++k)
                 det[(size_t) k] = std::sqrt (mag[0][(size_t) k] * mag[0][(size_t) k] + mag[1][(size_t) k] * mag[1][(size_t) k]);
             detect (det, 0);
@@ -414,12 +490,14 @@ private:
             {
                 if (c == 0 ? procM : procS)
                 {
+                    gateOpen = open (meanSq[c]);
                     detect (mag[c], c);
                     apply (c, gain[c]);
                 }
                 else if (p.delta)
                     std::fill (spec[c].begin(), spec[c].end(), cpx());
             }
+            gateOpen = open (procM ? meanSq[0] : meanSq[1]);
             updateRisk (procM ? mag[0] : mag[1]);
         }
         synth (0);
@@ -459,6 +537,12 @@ private:
     std::vector<cpx> spec[2];
     std::vector<float> det, tmp, wRange, risk, smMag, smGR;
     std::vector<double> cs;
+    std::vector<int> cc, lg;
+    std::vector<float> lvl;
+    std::vector<std::vector<float>> st;
+    double meanSq[2] {};
+    bool gateOpen = true;
+    float contentFloor = 1e-6f;
     std::vector<int> run;
 };
 } // namespace ur

@@ -198,6 +198,68 @@ int main()
         check (d > 1.0, "diffuse keeps more energy than cut around 5 kHz (dB)", d);
     }
 
+    // 10. solo: the harmonics of a single sustained note are left alone, a resonance above them is not
+    {
+        auto note = [&] (bool withRes)
+        {
+            std::vector<float> x (n, 0.0f);
+            for (int h = 1; h <= 40; ++h)
+            {
+                const double f = 220.0 * h;
+                if (f > 20000) break;
+                const float a = 0.08f / (float) std::sqrt ((double) h);
+                for (size_t i = 0; i < n; ++i) x[i] += a * (float) std::sin (2.0 * ur::kPi * f * i / SR + h);
+            }
+            if (withRes) { auto r = sine (n, 3520.0 + 110.0, 0.12f); for (size_t i = 0; i < n; ++i) x[i] += r[i]; }
+            return x;
+        };
+        ur::Engine::Params p; p.lo = 400; p.hi = 12000;
+        auto x = note (false);
+        auto mixOut = runEngine (mono (x), p);
+        p.source = ur::Engine::solo;
+        auto soloOut = runEngine (mono (x), p);
+        const double inE = bandDb (x, 400, 12000, n - lat), mixRed = inE - bandDb (mixOut.l, 400, 12000, n),
+                     soloRed = inE - bandDb (soloOut.l, 400, 12000, n);
+        check (soloRed < 1.0 && soloRed < mixRed - 2.0, "solo: harmonics of a held note kept (dB, mix shown next)", soloRed);
+        std::printf ("      (mix mode reduces the same note by %.2f dB)\n", mixRed);
+        auto xr = note (true);
+        auto resOut = runEngine (mono (xr), p);
+        const double res = bandDb (xr, 3600, 3660, n - lat) - bandDb (resOut.l, 3600, 3660, n);
+        check (res > 4.0, "solo: a resonance between the harmonics is still reduced (dB)", res);
+    }
+    // 11. band-limited material: the edge of a 16 kHz brickwall cutoff is not taken for a peak
+    {
+        const int len = 131072;
+        auto w = noise ((size_t) len, 0.05f, 13);
+        ur::FFT f; f.init (len);
+        std::vector<ur::cpx> b ((size_t) len);
+        for (int i = 0; i < len; ++i) b[(size_t) i] = ur::cpx (w[(size_t) i], 0.0f);
+        f.run (b.data(), false);
+        const int cut = (int) (16000.0 * len / SR);
+        for (int k = cut; k <= len - cut; ++k) b[(size_t) k] = ur::cpx();
+        f.run (b.data(), true);
+        std::vector<float> x ((size_t) len);
+        for (int i = 0; i < len; ++i) x[(size_t) i] = b[(size_t) i].real() / (float) len;
+        ur::Engine::Params p; p.lo = 8000; p.hi = 20000; p.depthDb = 12;
+        auto o = runEngine (mono (x), p);
+        const double edge = bandDb (x, 15000, 15990, (size_t) len - lat) - bandDb (o.l, 15000, 15990, (size_t) len);
+        check (edge < 1.0, "band-limited: cutoff edge untouched, Ring (dB)", edge);
+        p.detector = ur::Engine::tame;
+        auto t = runEngine (mono (x), p);
+        const double edgeT = bandDb (x, 15000, 15990, (size_t) len - lat) - bandDb (t.l, 15000, 15990, (size_t) len);
+        check (edgeT < 1.0, "band-limited: cutoff edge untouched, Tame (dB)", edgeT);
+    }
+    // 12. silence gate: a quiet ringing tone under -60 dBFS is left alone
+    {
+        auto x = sine (n, 5000.0, 0.0005f);
+        auto nz = noise (n, 0.0002f, 14);
+        for (size_t i = 0; i < n; ++i) x[i] += nz[i];
+        ur::Engine::Params p;
+        auto o = runEngine (mono (x), p);
+        const double red = bandDb (x, 4950, 5050, n - lat) - bandDb (o.l, 4950, 5050, n);
+        check (std::abs (red) < 0.3, "silence gate: quiet 5 kHz tone untouched (dB)", red);
+    }
+
     std::printf (failures ? "\n%d test(s) failed\n" : "\nall tests passed\n", failures);
     return failures ? 1 : 0;
 }

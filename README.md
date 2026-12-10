@@ -10,6 +10,11 @@ souris sur le spectre, mid/side.
 - **Tame** : correction lente des bosses larges du timbre (honk, harshness) par rapport à la propre courbe de la
   source lissée sur 1,5 octave, à la manière du Stabilizer d'Ozone mais sans courbe cible générique.
 
+Source (pour Ring et les zones rouges) : Mix compare chaque fréquence à la moyenne de sa bande ; Solo compare chaque pic
+aux pics voisins, pour qu'une voix ou un instrument seul ne voie pas ses harmoniques traitées comme des résonances.
+Les fréquences vides (au-dessus de la coupure d'un MP3 ou d'un sample filtré) sont exclues des comparaisons, et rien
+n'est réduit sous −60 dBFS RMS.
+
 Depth plafonne toujours la réduction (dB). Cut / Diffuse : l'excès est atténué ou réinjecté avec une phase aléatoire.
 Zones rouges : fréquences qui résonnent souvent au-delà du temps Ring (moyenne 3 s) ; double-clic pour y caler la plage.
 

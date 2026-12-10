@@ -67,6 +67,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout UnringProcessor::createLayou
                    });
 
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "detector", 1 }, "Detector", StringArray { "Ring", "De-ess", "Tame" }, 0));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "source", 1 }, "Source", StringArray { "Mix", "Solo" }, 0));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "channels", 1 }, "Channels", StringArray { "Stereo", "Mid", "Side", "M+S" }, 0));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "lo", 1 }, "Range Low", logRange (20.0f, 20000.0f), 2500.0f, hz));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "hi", 1 }, "Range High", logRange (20.0f, 20000.0f), 12000.0f, hz));
@@ -87,6 +88,7 @@ void UnringProcessor::updateEngineParams()
     ur::Engine::Params p;
     p.detector = juce::jlimit (0, 2, (int) v ("detector"));
     p.channels = juce::jlimit (0, 3, (int) v ("channels"));
+    p.source = juce::jlimit (0, 1, (int) v ("source"));
     p.lo = v ("lo");
     p.hi = v ("hi");
     p.ringMs = v ("ring");
