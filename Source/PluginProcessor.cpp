@@ -73,7 +73,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout UnringProcessor::createLayou
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "hi", 1 }, "Range High", logRange (20.0f, 20000.0f), 12000.0f, hz));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "ring", 1 }, "Ring", logRange (10.0f, 500.0f), 60.0f, ms));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "deessthr", 1 }, "De-ess Threshold", NormalisableRange<float> (-30.0f, 10.0f, 0.5f), -8.0f, db));
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "speed", 1 }, "Tame Speed", logRange (100.0f, 3000.0f), 800.0f, ms));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "speed", 1 }, "Tame Speed", logRange (30.0f, 3000.0f), 800.0f, ms));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "depth", 1 }, "Depth", NormalisableRange<float> (0.0f, 24.0f, 0.5f), 9.0f, db));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "diffuse", 1 }, "Cut / Diffuse", NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.0f, mix));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "delta", 1 }, "Delta", false));

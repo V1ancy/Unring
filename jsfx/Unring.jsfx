@@ -26,7 +26,7 @@ slider8:4<0,12,0.1>-Peak Threshold (dB)
 slider9:0.33<0.1,1,0.01>-Focus (oct)
 slider10:0<0,2,1{Ring,De-ess,Tame}>-Detector
 slider11:-8<-30,10,0.5>-De-ess Threshold (dB)
-slider12:800<100,3000,1>-Tame Speed (ms)
+slider12:800<30,3000,1>-Tame Speed (ms)
 
 in_pin:left input
 in_pin:right input
@@ -346,7 +346,7 @@ function set_k1(v)
 (
   v = clamp01(v);
   detMode == 1 ? (slider11 = floor((v * 40 - 30) * 2 + 0.5) / 2; touch(1024);) :
-  detMode == 2 ? (slider12 = floor(100 * 30 ^ v + 0.5); touch(2048);) :
+  detMode == 2 ? (slider12 = floor(30 * 100 ^ v + 0.5); touch(2048);) :
                  (slider3 = floor(10 * 50 ^ v + 0.5); touch(4););
 );
 function set_k2(v) ( slider4 = floor(clamp01(v) * 48 + 0.5) / 2; touch(8); );
@@ -367,7 +367,7 @@ focusW = 2 ^ (slider9 / 2) - 1;
 detMode = slider10;
 dthr = slider11;
 ringFrames = (max(slider3, 1) / 1000) / (HOP / srate);
-SLOWC = exp(-(HOP / srate) / (max(slider12, 50) / 1000));
+SLOWC = exp(-(HOP / srate) / (max(slider12, 30) / 1000));
 RISKC = exp(-(HOP / srate) / 3);
 k = 0;
 loop(HALF + 1,
@@ -423,7 +423,7 @@ k1x = GL + 30; k2x = GL + 120;
 fd0 = GL + 190; fd1 = GR - 100;
 dlx = GR - 74;
 
-n1 = detMode == 1 ? (slider11 + 30) / 40 : detMode == 2 ? log(max(slider12, 100) / 100) / log(30) : log(max(slider3, 10) / 10) / log(50);
+n1 = detMode == 1 ? (slider11 + 30) / 40 : detMode == 2 ? log(max(slider12, 30) / 30) / log(100) : log(max(slider3, 10) / 10) / log(50);
 n2 = slider4 / 24;
 
 // ---------- mouse: controls
@@ -562,7 +562,7 @@ rmax > RZ ? (
 );
 
 // ---------- 4. ring / threshold   5. depth
-n1 = detMode == 1 ? (slider11 + 30) / 40 : detMode == 2 ? log(max(slider12, 100) / 100) / log(30) : log(max(slider3, 10) / 10) / log(50);
+n1 = detMode == 1 ? (slider11 + 30) / 40 : detMode == 2 ? log(max(slider12, 30) / 30) / log(100) : log(max(slider3, 10) / 10) / log(50);
 n2 = slider4 / 24;
 knob(k1x, cy, KR, n1);
 knob(k2x, cy, KR, n2);

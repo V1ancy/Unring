@@ -31,7 +31,7 @@ const char* ctxTip[3] = {
     "Ring : temps pendant lequel une résonance peut sonner librement après une attaque. Au-delà, elle perd 20 dB par durée Ring, "
     "dans la limite de la profondeur. Court : plus sec. Long : ne vise que ce qui traîne vraiment.",
     "Seuil : niveau de la plage par rapport au reste du spectre au-dessus duquel le de-esser agit. Plus bas : plus de sifflantes traitées.",
-    "Vitesse : vitesse à laquelle Tame suit le timbre. Lent : correction stable, comme un EQ. Rapide : suit le jeu note à note."
+    "Vitesse : vitesse à laquelle Tame suit le timbre. Lent : correction stable, comme un EQ. Rapide : suit le jeu note à note. 30 à 60 ms : réagit coup par coup sur une batterie ou un mix percussif."
 };
 
 const juce::Colour red (0xffe0122f);   // resonance zones

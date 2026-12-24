@@ -204,7 +204,7 @@ private:
         const double hopSec = hop / sr;
         decay = (float) std::pow (10.0, -hopSec / (std::max (p.ringMs, 1.0) / 1000.0));
         rel = (float) (1.0 - std::exp (-hopSec / 0.04));
-        slowC = (float) std::exp (-hopSec / (std::max (p.speedMs, 50.0) / 1000.0));
+        slowC = (float) std::exp (-hopSec / (std::max (p.speedMs, 30.0) / 1000.0));
         riskC = (float) std::exp (-hopSec / 3.0);
         ringFrames = (std::max (p.ringMs, 1.0) / 1000.0) / hopSec;
         depth = (float) std::clamp (p.depthDb, 0.0, 24.0);

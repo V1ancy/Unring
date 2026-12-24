@@ -16,7 +16,7 @@ pdfmetrics.registerFont(TTFont("BodyB", F + "DejaVuSans-Bold.ttf"))
 pdfmetrics.registerFont(TTFont("BodyI", F + "DejaVuSans-Oblique.ttf"))
 pdfmetrics.registerFontFamily("Body", normal="Body", bold="BodyB", italic="BodyI", boldItalic="BodyB")
 
-VERSION = "1.1"
+VERSION = "1.2"
 ACCENT = colors.HexColor("#a5631b")
 INK = colors.HexColor("#2a2927")
 GREY = colors.HexColor("#6b6863")
@@ -117,7 +117,7 @@ P("L'énergie de la plage est comparée à celle du reste du spectre. Quand elle
   "les sifflantes sans donner de zézaiement.")
 S.append(CondPageBreak(35 * mm))
 P("Tame : les bosses larges du timbre", h2)
-P("Le spectre est suivi lentement, à la vitesse Speed. Il est comparé à la propre courbe de la source, lissée sur une octave "
+P("Le spectre est suivi à la vitesse Speed, lente par défaut. Il est comparé à la propre courbe de la source, lissée sur une octave "
   "et demie : seules les bosses larges qui dépassent de cette courbe sont corrigées (honk dans le médium, dureté vers "
   "3 kHz). La pente générale et le caractère restent, contrairement à une correction vers une courbe cible générique. "
   "Tame ne touche pas les résonances étroites, qui relèvent du mode Ring.")
@@ -147,7 +147,7 @@ table([
                                                    "double-cliquez sur une zone rouge pour y caler la plage."],
     ["Ring", "10 à 500 ms (défaut 60 ms)", "Mode Ring : durée avant qu'une résonance perde 20 dB de marge. Court : plus sec. Long : ne vise que ce qui traîne vraiment."],
     ["Threshold", "−30 à +10 dB (défaut −8 dB)", "Mode De-ess : niveau de la plage par rapport au reste du spectre au-delà duquel le de-esser agit."],
-    ["Speed", "100 à 3000 ms (défaut 800 ms)", "Mode Tame : vitesse de suivi du timbre. Lent : stable comme un EQ. Rapide : suit le jeu note à note."],
+    ["Speed", "30 à 3000 ms (défaut 800 ms)", "Mode Tame : vitesse de suivi du timbre. Lent : stable comme un EQ. Rapide : suit le jeu note à note ; 30 à 60 ms : coup par coup sur du percussif."],
     ["Depth", "0 à 24 dB (défaut 9 dB)", "Réduction maximale, quel que soit le détecteur. Double-clic : valeur par défaut."],
     ["Cut / Diffuse", "0 à 100 % (défaut Cut)", "Excès atténué, réinjecté avec une phase aléatoire, ou un mélange."],
     ["Delta", "Marche / arrêt", "N'écoute que ce qui est retiré."],
@@ -174,6 +174,7 @@ table([
     ["Mode de pièce sur une voix", "Ring, Solo, double-clic sur la zone rouge, Ring 100 ms", "Solo évite de traiter les harmoniques de la voix."],
     ["Sifflantes", "De-ess, plage 4,5 à 10 kHz, Threshold −8 dB, un peu de Diffuse", "Baissez Threshold jusqu'à ce que le Delta ne contienne que les « s »."],
     ["Voix nasale ou honk", "Tame, plage 500 Hz à 2 kHz, Speed 800 ms, Depth 4 à 6 dB", "Correction lente, comme un EQ qui s'adapte."],
+    ["Batterie ou mix percussif agressif", "Tame, Mix, plage 2,5 à 8 kHz, Speed 30 à 50 ms, Depth 3 à 7 dB", "Réagit à chaque coup au lieu de corriger en moyenne."],
     ["Master dur dans le haut-médium", "Tame, Mix, plage 2 à 6 kHz, Speed 1500 ms, Depth 3 dB", "Léger, en mastering. Pour l'énergie des aigus, préférez le plugin Tame."],
     ["Côtés trop sifflants", "De-ess, Canaux Side", "Le centre reste intact. Utile avant une gravure vinyle."],
 ], [36 * mm, 70 * mm, 64 * mm])

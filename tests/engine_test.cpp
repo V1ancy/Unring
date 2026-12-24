@@ -166,6 +166,24 @@ int main()
         check (red > 2.0, "tame: 1 kHz bump reduced (dB)", red);
         check (red > side + 1.5, "tame: bump reduced more than 4 kHz (dB difference)", red - side);
     }
+    // 6b. tame at 30 ms works hit by hit: it lets go between two short hits, where 800 ms keeps cutting
+    {
+        auto x = noise (n, 0.03f, 21);
+        auto hit = bandNoise (n, 3500.0, 3.0, 0.4f, 22);
+        const size_t period = (size_t) (0.5 * 48000), len = (size_t) (0.06 * 48000);
+        for (size_t i = 0; i < n; ++i) if (i % period < len) x[i] += hit[i];
+        auto between = [&] (double ms)   // removed / input, in the second half of the gaps (dB)
+        {
+            ur::Engine::Params p; p.detector = ur::Engine::tame; p.lo = 2000; p.hi = 8000; p.depthDb = 9; p.speedMs = ms; p.delta = true;
+            auto o = runEngine (mono (x), p);
+            double e = 0, r = 0;
+            for (size_t i = 24000; i < n; ++i)
+                if (const size_t k = i - (size_t) lat; k % period > period / 2 && k % period < period - 3000) { e += (double) o.l[i] * o.l[i]; r += (double) x[k] * x[k]; }
+            return 10.0 * std::log10 (e / r + 1e-20);
+        };
+        const double diff = between (800) - between (30);
+        check (diff > 6.0, "tame: 30 ms lets go between hits (dB less removed than 800 ms)", diff);
+    }
     // 7. delta at depth 0 is silent
     {
         Stereo s { noise (n, 0.1f, 11), noise (n, 0.1f, 12) };
