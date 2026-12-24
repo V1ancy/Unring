@@ -10,6 +10,10 @@ int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
     std::unique_ptr<juce::AudioProcessor> p (createPluginFilter());
+    for (int i = 2; i < argc; ++i)   // parameter=value
+        if (const juce::String kv (argv[i]); kv.contains ("="))
+            if (auto* prm = static_cast<UnringProcessor*> (p.get())->apvts.getParameter (kv.upToFirstOccurrenceOf ("=", false, false)))
+                prm->setValueNotifyingHost (prm->convertTo0to1 (kv.fromFirstOccurrenceOf ("=", false, false).getFloatValue()));
     p->setPlayConfigDetails (2, 2, 48000, 512);
     p->prepareToPlay (48000, 512);
     juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer midi; juce::Random rnd (3);
@@ -35,8 +39,8 @@ int main (int argc, char** argv)
     std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
     auto& v = static_cast<UnringEditor*> (ed.get())->view;
     for (int k = 0; k < 200; ++k) { fill(); p->processBlock (buf, midi); if (k % 4 == 0) v.timerCallback(); }
-    juce::Image img (juce::Image::ARGB, v.getWidth(), v.getHeight(), true);
-    { juce::Graphics g (img); v.paintEntireComponent (g, true); }
+    juce::Image img (juce::Image::ARGB, v.getWidth() * 2, v.getHeight() * 2, true);
+    { juce::Graphics g (img); g.addTransform (juce::AffineTransform::scale (2.0f)); v.paintEntireComponent (g, true); }
     juce::File out (argc > 1 ? argv[1] : "/tmp/unring_ui.png"); out.deleteFile();
     juce::FileOutputStream os (out); juce::PNGImageFormat().writeImageToStream (img, os);
     std::printf ("latency %d\n", p->getLatencySamples());

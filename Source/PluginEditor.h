@@ -6,10 +6,10 @@
 
 juce::String freqText (float hz);
 
-class UnringLook : public HardwareLookAndFeel
+class UnringLook : public WashLookAndFeel
 {
 public:
-    // Cut <-> Diffuse fader: engraved groove, cream fill, anthracite cap. No number.
+    // Cut <-> Diffuse fader: a pill sliding in a translucent track. No number.
     void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float pos, float, float,
                            juce::Slider::SliderStyle, juce::Slider&) override;
 };
@@ -51,7 +51,7 @@ class UnringView : public juce::Component, private juce::Timer
 public:
     explicit UnringView (UnringProcessor&);
     ~UnringView() override;
-    static constexpr int baseW = 920, baseH = 580;
+    static constexpr int baseW = 920, baseH = 508;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -65,13 +65,11 @@ private:
     float param (const juce::String& id) const;
     juce::String paramText (const juce::String& id) const;
     void attachContextKnob (int detector);
-    void drawPanel (juce::Graphics&, juce::Rectangle<int>, const juce::String& title, const juce::String& sub = {});
-    void drawKnobCaption (juce::Graphics&, const juce::Slider&, const juce::String& title, const juce::String& paramId);
 
     UnringProcessor& proc;
     UnringLook lnf;
 
-    juce::TextButton detBtn[3], srcBtn[2], chanBtn[4], bypassBtn { "Bypass" };
+    juce::TextButton detBtn[3], srcBtn[2], chanBtn[4], bypassBtn { "bypass" };
     juce::ToggleButton tipsBtn, deltaBtn;
     juce::Slider ctxKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox },
                  depthKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox },
@@ -83,7 +81,7 @@ private:
 
     int ctxDetector = -1;
     juce::String ctxId, ctxTitle;
-    juce::Rectangle<int> detectPanel, spectrumPanel, treatPanel, detCol, srcCol, chanCol, faderCol, deltaCol;
+    juce::Rectangle<int> detTrack, srcTrack, chanTrack, deltaTrack;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UnringView)
 };

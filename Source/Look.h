@@ -1,5 +1,6 @@
-// Smooth - visual style: light warm-grey faceplate, anthracite knobs,
-// recessed dark displays with cream / amber graphics, Inter typeface (SIL OFL 1.1).
+// Dietcoke audio - "bain de couleur" style: the whole window is washed in one colour per plugin, with matte
+// charcoal knobs, a white value arc, translucent panels and pill buttons. Outfit typeface (SIL OFL 1.1).
+// To reuse it in another plugin, only the Theme below changes.
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -7,20 +8,24 @@
 
 namespace ui
 {
-// faceplate
-const juce::Colour face     (0xffd9d7d2), faceLo (0xffcac8c2), faceHi (0xffe7e5e0);
-const juce::Colour line     (0xffa6a39d), lineSoft (0xffbdbab4);
-const juce::Colour ink      (0xff2a2927), sub (0xff6b6863), faint (0xff8e8b85);
-const juce::Colour amberInk (0xffa5631b);   // amber text on the light faceplate
-// displays
-const juce::Colour disp     (0xff18191b), dispLine (0xff2f3134), dispInk (0xffe9e0cc), dispSub (0xff8d877b);
-const juce::Colour good     (0xffe9e0cc), warn (0xffe25a4d), amber (0xffe9a43f), cool (0xffaac0d3);
-// controls
-const juce::Colour buttonOn (0xff2e2e31), bypassOn (0xffb5443b), soloOn (0xffe3a748), ledOff (0xff9b978f);
+struct Theme
+{
+    juce::Colour tint, warm;   // background colour, and the colour it drifts to in the lower right corner
+    juce::Colour ink, deep;    // text, and the strong accent (name, lit LEDs)
+};
+
+const Theme theme { juce::Colour (0xffffb9bf), juce::Colour (0xffe83456).withAlpha (0.40f),
+                    juce::Colour (0xff4a0f22), juce::Colour (0xffa3123f) };
+
+const juce::Colour ink = theme.ink, deep = theme.deep, charcoal (0xff2b2c33);
+const juce::Colour veil  = juce::Colours::white.withAlpha (0.34f);   // buttons, segment tracks
+const juce::Colour field = juce::Colours::white.withAlpha (0.42f);   // value boxes
+const juce::Colour panel = juce::Colours::white.withAlpha (0.30f);
+const juce::Colour off   = juce::Colours::white.withAlpha (0.50f);   // unlit LEDs
 
 struct Fonts
 {
-    juce::Typeface::Ptr light, regular, medium, semibold;
+    juce::Typeface::Ptr regular, medium, semibold;
 
     static Fonts& get()
     {
@@ -31,22 +36,18 @@ struct Fonts
 private:
     Fonts()
     {
-        light    = juce::Typeface::createSystemTypefaceFor (BinaryData::InterLight_otf,    BinaryData::InterLight_otfSize);
-        regular  = juce::Typeface::createSystemTypefaceFor (BinaryData::InterRegular_otf,  BinaryData::InterRegular_otfSize);
-        medium   = juce::Typeface::createSystemTypefaceFor (BinaryData::InterMedium_otf,   BinaryData::InterMedium_otfSize);
-        semibold = juce::Typeface::createSystemTypefaceFor (BinaryData::InterSemiBold_otf, BinaryData::InterSemiBold_otfSize);
+        regular  = juce::Typeface::createSystemTypefaceFor (BinaryData::OutfitRegular_ttf,  BinaryData::OutfitRegular_ttfSize);
+        medium   = juce::Typeface::createSystemTypefaceFor (BinaryData::OutfitMedium_ttf,   BinaryData::OutfitMedium_ttfSize);
+        semibold = juce::Typeface::createSystemTypefaceFor (BinaryData::OutfitSemiBold_ttf, BinaryData::OutfitSemiBold_ttfSize);
     }
 };
 
-// weight: 0 light, 1 regular, 2 medium, 3 semibold
-inline juce::Font font (float height, int weight = 1, float kerning = 0.0f)
+// size: em size in pixels, as in the mock-ups (not JUCE's ascent + descent height). weight: 1 regular, 2 medium, 3 semibold
+inline juce::Font font (float size, int weight = 1, float kerning = 0.0f)
 {
-    // small text is drawn a bit larger and never in the light/regular cut: thin strokes at small sizes look blurry
-    if (height < 11.0f) { height = juce::jmax (height + 0.5f, 10.0f); weight = juce::jmax (weight, 2); }
-    else if (height < 12.5f && weight < 2 && height > 0) weight = 2;
     auto& f = Fonts::get();
-    auto t = weight == 0 ? f.light : weight == 1 ? f.regular : weight == 2 ? f.medium : f.semibold;
-    return juce::Font (juce::FontOptions (t).withHeight (height).withKerningFactor (kerning));
+    auto t = weight <= 1 ? f.regular : weight == 2 ? f.medium : f.semibold;
+    return juce::Font (juce::FontOptions (t).withPointHeight (size).withKerningFactor (kerning));
 }
 
 inline juce::Point<float> polar (juce::Point<float> c, float r, float angle)
@@ -54,218 +55,265 @@ inline juce::Point<float> polar (juce::Point<float> c, float r, float angle)
     return { c.x + r * std::sin (angle), c.y - r * std::cos (angle) };
 }
 
-// recessed dark display window
-inline void drawDisplay (juce::Graphics& g, juce::Rectangle<float> r, float corner = 3.0f)
+inline void drawBackground (juce::Graphics& g, juce::Rectangle<float> r)
 {
-    g.setColour (juce::Colours::white.withAlpha (0.55f));                     // lower lip highlight on the faceplate
-    g.drawRoundedRectangle (r.translated (0, 1.0f), corner, 1.0f);
-    g.setColour (disp);
-    g.fillRoundedRectangle (r, corner);
-    g.setColour (juce::Colours::black.withAlpha (0.55f));                     // inner top shadow
-    g.drawLine (r.getX() + corner, r.getY() + 0.75f, r.getRight() - corner, r.getY() + 0.75f, 1.5f);
-    g.setColour (juce::Colour (0xff0d0e0f));
-    g.drawRoundedRectangle (r.reduced (0.5f), corner, 1.0f);
+    g.setColour (theme.tint);
+    g.fillRect (r);
+    const float w = r.getWidth() * 0.12f;
+    juce::ColourGradient cg (juce::Colours::white.withAlpha (0.42f), r.getCentreX() - w, r.getY(),
+                             theme.warm, r.getCentreX() + w, r.getBottom(), false);
+    cg.addColour (0.50, juce::Colours::white.withAlpha (0.0f));
+    cg.addColour (0.54, theme.warm.withAlpha (0.0f));
+    g.setGradientFill (cg);
+    g.fillRect (r);
+}
+
+// A knob occupies a square of 3 radii: cap radius R, value arc at 1.25 R, and room for the shadow.
+constexpr float knobSpan = 3.0f;
+
+inline void drawKnob (juce::Graphics& g, juce::Point<float> c, float R, float pos, float startA, float endA, bool hot, bool bipolar = false)
+{
+    using namespace juce;
+    const float ra = R * 1.25f, sw = R * 0.165f, a = startA + pos * (endA - startA);
+    Path track, value;
+    track.addCentredArc (c.x, c.y, ra, ra, 0, startA, endA, true);
+    g.setColour (ink.withAlpha (hot ? 0.20f : 0.14f));
+    g.strokePath (track, PathStrokeType (sw));
+    const float from = bipolar ? 0.5f * (startA + endA) : startA;                 // the arc starts from the middle on ± settings
+    value.addCentredArc (c.x, c.y, ra, ra, 0, jmin (a, from), jmax (a, jmin (a, from) + 0.02f, from), true);
+    g.setColour (Colours::white);
+    g.strokePath (value, PathStrokeType (sw));
+
+    const auto sc = c.translated (0, R * 0.18f);                                  // soft shadow
+    ColourGradient sh (ink.withAlpha (0.55f), sc.x, sc.y, ink.withAlpha (0.0f), sc.x, sc.y + R * 1.22f, true);
+    sh.addColour (0.72, ink.withAlpha (0.42f));
+    g.setGradientFill (sh);
+    g.fillEllipse (Rectangle<float> (R * 2.44f, R * 2.44f).withCentre (sc));
+
+    ColourGradient cap (Colour (hot ? 0xff666774 : 0xff5b5c67), c.x - R * 0.16f, c.y - R * 0.6f,
+                        Colour (0xff222329), c.x - R * 0.16f, c.y + R * 1.3f, true);
+    cap.addColour (0.55, Colour (0xff35363d));
+    g.setGradientFill (cap);
+    g.fillEllipse (Rectangle<float> (R * 2, R * 2).withCentre (c));
+    g.setColour (Colours::white.withAlpha (0.16f));
+    g.drawEllipse (Rectangle<float> (R * 2, R * 2).withCentre (c).reduced (0.7f), 1.2f);
+
+    const float d = R > 40.0f ? 9.6f : 6.4f;                                      // pointer dot
+    g.setColour (Colours::white);
+    g.fillEllipse (Rectangle<float> (d, d).withCentre (polar (c, R * 0.68f, a)));
+}
+// ---------------------------------------------------------------- building blocks shared by the plugins
+inline juce::String fr (const char* s) { return juce::String::fromUTF8 (s); }
+
+// French number format with a real minus sign
+inline juce::String num (float v, int decimals, bool plus = false)
+{
+    if (std::abs (v) < 0.5f * std::pow (10.0f, (float) -decimals)) v = 0.0f;
+    auto s = (decimals > 0 ? juce::String (std::abs (v), decimals) : juce::String (juce::roundToInt (std::abs (v)))).replaceCharacter ('.', ',');
+    if (v < 0) return fr ("\xe2\x88\x92") + s;
+    return (plus && v > 0 ? "+" : "") + s;
+}
+
+inline void text (juce::Graphics& g, const juce::String& t, juce::Rectangle<float> r, float size, int weight = 1,
+                  juce::Justification j = juce::Justification::centredLeft, juce::Colour c = ink)
+{
+    g.setColour (c);
+    g.setFont (font (size, weight));
+    g.drawText (t, r, j, false);
+}
+
+inline void drawPanel (juce::Graphics& g, juce::Rectangle<int> r)
+{
+    g.setColour (panel);
+    g.fillRoundedRectangle (r.toFloat(), 14.0f);
+}
+
+// name of the plugin and brand, under the top bar
+inline void wordmark (juce::Graphics& g, const juce::String& name, int y = 48)
+{
+    g.setColour (deep);
+    g.setFont (font (50.0f, 3, -0.02f));
+    g.drawText (name, 30, y, 420, 64, juce::Justification::centredLeft, false);
+    text (g, "dietcoke audio", { 32.0f, (float) y + 64.0f, 200.0f, 17.0f }, 13.0f);
+}
+
+// centre and cap radius of a knob
+inline void placeKnob (juce::Slider& s, int cx, int cy, int R)
+{
+    const int d = juce::roundToInt ((float) R * knobSpan);
+    s.setBounds (cx - d / 2, cy - d / 2, d, d);
+    s.getProperties().set ("r", R);
+}
+inline juce::Rectangle<int> knobValueBox (const juce::Slider& s, int w = 92)
+{
+    const auto c = s.getBounds().getCentre();
+    return { c.x - w / 2, c.y + juce::roundToInt ((float) (int) s.getProperties()["r"] * 1.12f) + 6, w, 26 };
+}
+inline void knobTitle (juce::Graphics& g, const juce::Slider& s, const juce::String& title, float alpha = 1.0f)
+{
+    const auto c = s.getBounds().getCentre();
+    const int R = (int) s.getProperties()["r"];
+    text (g, title, juce::Rectangle<int> (c.x - 70, c.y - juce::roundToInt ((float) R * 1.4f) - 26, 140, 20).toFloat(),
+          R > 40 ? 16.0f : 14.0f, 2, juce::Justification::centred, ink.withMultipliedAlpha (alpha));
+}
+inline void knobCaption (juce::Graphics& g, const juce::Slider& s, const juce::String& title, const juce::String& value, int w = 92)
+{
+    knobTitle (g, s, title);
+    const auto box = knobValueBox (s, w).toFloat();
+    g.setColour (field);
+    g.fillRoundedRectangle (box, 6.0f);
+    text (g, value, box, (int) s.getProperties()["r"] > 40 ? 17.0f : 14.0f, 2, juce::Justification::centred);
+}
+
+// ---- segments: pills side by side on one track. A single button is a switch and draws its own pill.
+inline int pillWidth (const juce::Button& b)
+{
+    return juce::roundToInt (juce::GlyphArrangement::getStringWidth (font (14.0f, 1), b.getButtonText())) + 26;
+}
+using Buttons = std::vector<juce::Button*>;
+inline int segmentWidth (const Buttons& bs) { int w = 0; for (auto* b : bs) w += pillWidth (*b); return w; }
+
+inline juce::Rectangle<int> placeSegment (const Buttons& bs, int x, int y)
+{
+    juce::Rectangle<int> track (x, y, 0, 30);
+    for (auto* b : bs)
+    {
+        const int w = pillWidth (*b);
+        b->setBounds (track.getRight(), y, w, 30);
+        if (bs.size() > 1) b->getProperties().set ("seg", true);
+        track.setWidth (track.getWidth() + w);
+    }
+    return track;
+}
+inline void segment (juce::Graphics& g, juce::Rectangle<int> track, const juce::String& title, bool drawTrack = true)
+{
+    if (drawTrack)
+    {
+        g.setColour (veil);
+        g.fillRoundedRectangle (track.toFloat(), (float) track.getHeight() * 0.5f);
+    }
+    text (g, title, juce::Rectangle<int> (track.getX() + 4, track.getY() - 23, 260, 18).toFloat(), 13.0f, 2);
+}
+
+// top bar: buttons on the left, on the right (from the edge inwards), and one component taking what is left
+inline void placeTopBar (int width, const Buttons& left, juce::Component* middle, const Buttons& right)
+{
+    juce::Rectangle<int> bar (16, 14, width - 32, 30);
+    for (auto* b : left)  { b->setBounds (bar.removeFromLeft  (juce::jmax (34, pillWidth (*b)))); bar.removeFromLeft (6); }
+    for (auto* b : right) { b->setBounds (bar.removeFromRight (pillWidth (*b))); bar.removeFromRight (6); }
+    if (middle != nullptr) middle->setBounds (bar);
+}
+
+// horizontal level bar, -48 to 0 dB
+inline void levelBar (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& label, float db)
+{
+    text (g, label, r.withWidth (40), 13.0f);
+    text (g, db < -60.0f ? fr ("\xe2\x88\x92\xe2\x88\x9e") : num (db, 1), r.withTrimmedLeft (r.getWidth() - 40), 13.0f, 2, juce::Justification::centredRight);
+    auto b = r.withTrimmedLeft (44).withTrimmedRight (46).withSizeKeepingCentre (r.getWidth() - 90, 8.0f);
+    g.setColour (off);
+    g.fillRoundedRectangle (b, 4.0f);
+    const float w = b.getWidth() * juce::jlimit (0.0f, 1.0f, (db + 48.0f) / 48.0f);
+    g.setColour (deep);
+    if (w > 1.0f) g.fillRoundedRectangle (b.withWidth (juce::jmax (8.0f, w)), 4.0f);
 }
 } // namespace ui
 
-class HardwareLookAndFeel : public juce::LookAndFeel_V4
+class WashLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
-    HardwareLookAndFeel()
+    WashLookAndFeel()
     {
         using namespace juce;
         setDefaultSansSerifTypeface (ui::Fonts::get().regular);
-
-        setColour (ResizableWindow::backgroundColourId, ui::face);
-        setColour (Slider::textBoxTextColourId, ui::ink);
-        setColour (Slider::textBoxBackgroundColourId, Colours::transparentBlack);
-        setColour (Slider::textBoxOutlineColourId, Colours::transparentBlack);
-        setColour (Slider::textBoxHighlightColourId, ui::amber.withAlpha (0.35f));
-        setColour (Label::textColourId, ui::ink);
-        setColour (Label::textWhenEditingColourId, ui::ink);
-        setColour (Label::backgroundWhenEditingColourId, ui::faceHi);
-        setColour (Label::outlineWhenEditingColourId, ui::line);
-        setColour (TextEditor::textColourId, ui::ink);
-        setColour (TextEditor::backgroundColourId, ui::faceHi);
-        setColour (TextEditor::highlightColourId, ui::amber.withAlpha (0.35f));
-        setColour (TextEditor::highlightedTextColourId, ui::ink);
-        setColour (CaretComponent::caretColourId, ui::ink);
-
-        setColour (ComboBox::backgroundColourId, ui::faceHi);
         setColour (ComboBox::textColourId, ui::ink);
-        setColour (ComboBox::outlineColourId, ui::line);
         setColour (ComboBox::arrowColourId, ui::ink);
-        setColour (PopupMenu::backgroundColourId, Colour (0xfff2f0eb));
+        const auto paper = ui::theme.tint.interpolatedWith (Colours::white, 0.82f);
+        setColour (PopupMenu::backgroundColourId, paper);
         setColour (PopupMenu::textColourId, ui::ink);
-        setColour (PopupMenu::highlightedBackgroundColourId, ui::buttonOn);
-        setColour (PopupMenu::highlightedTextColourId, ui::dispInk);
-        setColour (PopupMenu::headerTextColourId, ui::sub);
-
-        setColour (TooltipWindow::backgroundColourId, Colour (0xfffbfaf6));
+        setColour (PopupMenu::highlightedBackgroundColourId, ui::charcoal);
+        setColour (PopupMenu::highlightedTextColourId, Colours::white);
+        setColour (TooltipWindow::backgroundColourId, paper);
         setColour (TooltipWindow::textColourId, ui::ink);
-        setColour (TooltipWindow::outlineColourId, ui::line);
-
-        setColour (TextButton::buttonColourId, ui::faceHi);
-        setColour (TextButton::buttonOnColourId, ui::buttonOn);
+        setColour (TooltipWindow::outlineColourId, ui::ink.withAlpha (0.25f));
+        setColour (TextButton::buttonOnColourId, ui::charcoal);
         setColour (TextButton::textColourOffId, ui::ink);
-        setColour (TextButton::textColourOnId, ui::dispInk);
-        setColour (ToggleButton::textColourId, ui::ink);
-        setColour (ToggleButton::tickColourId, ui::amber);
+        setColour (TextButton::textColourOnId, Colours::white);
     }
 
-    // ---- knob: anthracite cap, cream pointer, engraved scale
-    void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
-                           float startA, float endA, juce::Slider&) override
+    void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float startA, float endA, juce::Slider& s) override
     {
-        using namespace juce;
-        auto b = Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (2.0f);
-        const float R = jmin (b.getWidth(), b.getHeight()) * 0.5f;
-        const auto c = b.getCentre();
-        const float kr = R * 0.68f;
-
-        for (int i = 0; i <= 10; ++i)                                           // scale
-        {
-            const float a = startA + (endA - startA) * (float) i / 10.0f;
-            const bool major = i == 0 || i == 5 || i == 10;
-            g.setColour (major ? ui::sub : ui::faint);
-            g.drawLine ({ ui::polar (c, R * (major ? 0.80f : 0.84f), a), ui::polar (c, R * 0.97f, a) }, major ? 1.3f : 0.9f);
-        }
-
-        g.setColour (Colours::black.withAlpha (0.28f));                          // drop shadow
-        g.fillEllipse (Rectangle<float> (kr * 2.0f + 2.0f, kr * 2.0f + 2.0f).withCentre (c.translated (0, 1.8f)));
-
-        ColourGradient body (Colour (0xff4d4d51), c.x, c.y - kr, Colour (0xff1b1b1d), c.x, c.y + kr, false);
-        g.setGradientFill (body);
-        g.fillEllipse (Rectangle<float> (kr * 2.0f, kr * 2.0f).withCentre (c));
-
-        const float cr = kr * 0.80f;                                             // cap
-        ColourGradient cap (Colour (0xff3a3a3d), c.x, c.y - cr, Colour (0xff27272a), c.x, c.y + cr, false);
-        g.setGradientFill (cap);
-        g.fillEllipse (Rectangle<float> (cr * 2.0f, cr * 2.0f).withCentre (c));
-        g.setColour (Colours::white.withAlpha (0.10f));
-        g.drawEllipse (Rectangle<float> (cr * 2.0f, cr * 2.0f).withCentre (c).reduced (0.5f), 1.0f);
-
-        const float a = startA + pos * (endA - startA);                          // pointer
-        Path p;
-        p.startNewSubPath (ui::polar (c, kr * 0.28f, a));
-        p.lineTo (ui::polar (c, kr * 0.90f, a));
-        g.setColour (ui::dispInk);
-        g.strokePath (p, PathStrokeType (2.2f, PathStrokeType::curved, PathStrokeType::rounded));
+        const auto b = juce::Rectangle<int> (x, y, w, h).toFloat();
+        ui::drawKnob (g, b.getCentre(), juce::jmin (b.getWidth(), b.getHeight()) / ui::knobSpan, pos, startA, endA,
+                      s.isMouseOverOrDragging(), s.getProperties().contains ("bi"));
     }
 
-    juce::Label* createSliderTextBox (juce::Slider& s) override
+    // ---- pills. Buttons with the "seg" property sit on a shared track, so they stay transparent when off.
+    static void pill (juce::Graphics& g, juce::Button& b, juce::Colour onColour, bool over, bool down)
     {
-        auto* l = LookAndFeel_V4::createSliderTextBox (s);
-        l->setFont (ui::font (11.5f, 2));
-        l->setColour (juce::Label::textColourId, ui::ink);
-        l->setColour (juce::Label::backgroundColourId, juce::Colours::transparentBlack);
-        l->setColour (juce::Label::outlineColourId, juce::Colours::transparentBlack);
-        return l;
+        const auto r = b.getLocalBounds().toFloat();
+        const bool on = b.getToggleState(), seg = b.getProperties().contains ("seg");
+        auto c = on ? onColour : seg ? juce::Colours::white.withAlpha (0.0f) : ui::veil;
+        if (over || down) c = on ? c.brighter (0.12f) : juce::Colours::white.withAlpha (down ? 0.62f : seg ? 0.28f : 0.50f);
+        g.setColour (c);
+        g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+        g.setColour ((on ? juce::Colours::white : ui::ink).withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.45f));
+        g.setFont (ui::font (14.0f, 1));
+        g.drawText (b.getButtonText(), r, juce::Justification::centred, false);
     }
 
-    // ---- push buttons: light, slightly raised; when engaged: dark (or coloured) and pressed in
     void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down) override
     {
-        using namespace juce;
-        auto r = b.getLocalBounds().toFloat().reduced (0.5f);
-        const bool on = b.getToggleState();
-        auto base = b.findColour (on ? TextButton::buttonOnColourId : TextButton::buttonColourId);
-        if (down) base = base.darker (0.12f);
-        else if (over) base = base.brighter (on ? 0.08f : 0.04f);
-
-        g.setGradientFill (ColourGradient (base.brighter (on ? 0.04f : 0.10f), r.getX(), r.getY(),
-                                           base.darker (on ? 0.10f : 0.05f), r.getX(), r.getBottom(), false));
-        g.fillRoundedRectangle (r, 3.0f);
-        g.setColour (on ? base.darker (0.45f) : ui::line);
-        g.drawRoundedRectangle (r, 3.0f, 1.0f);
-        if (! on)
-        {
-            g.setColour (Colours::white.withAlpha (0.55f));
-            g.drawLine (r.getX() + 3.0f, r.getY() + 1.0f, r.getRight() - 3.0f, r.getY() + 1.0f, 1.0f);
-        }
+        pill (g, b, b.findColour (juce::TextButton::buttonOnColourId), over, down);
     }
-
-    juce::Font getTextButtonFont (juce::TextButton&, int) override { return ui::font (12.0f, 2); }
-
-    // ---- switches: small LED + label
-    void drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool over, bool) override
-    {
-        using namespace juce;
-        auto r = b.getLocalBounds().toFloat();
-        const float d = 8.0f;
-        auto led = Rectangle<float> (r.getX() + 2.0f, r.getCentreY() - d * 0.5f, d, d);
-        const bool on = b.getToggleState();
-        const auto col = b.findColour (ToggleButton::tickColourId);
-
-        if (on)
-        {
-            g.setColour (col.withAlpha (0.30f));
-            g.fillEllipse (led.expanded (3.0f));
-            g.setGradientFill (ColourGradient (col.brighter (0.6f), led.getCentreX(), led.getCentreY() - 1.0f,
-                                               col.darker (0.1f), led.getCentreX(), led.getBottom(), true));
-        }
-        else
-            g.setGradientFill (ColourGradient (ui::ledOff.brighter (0.15f), led.getCentreX(), led.getY(),
-                                               ui::ledOff.darker (0.25f), led.getCentreX(), led.getBottom(), false));
-        g.fillEllipse (led);
-        g.setColour (Colour (0xff5f5b55).withAlpha (0.9f));
-        g.drawEllipse (led, 0.8f);
-
-        g.setColour (b.findColour (ToggleButton::textColourId).withMultipliedAlpha (over ? 1.0f : 0.92f));
-        g.setFont (ui::font (12.0f, 2));
-        g.drawText (b.getButtonText(), r.withTrimmedLeft (d + 9.0f), Justification::centredLeft, true);
-    }
+    void drawButtonText (juce::Graphics&, juce::TextButton&, bool, bool) override {}
+    void drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool over, bool down) override { pill (g, b, ui::charcoal, over, down); }
 
     // ---- selectors
     void drawComboBox (juce::Graphics& g, int w, int h, bool down, int, int, int, int, juce::ComboBox& box) override
     {
         using namespace juce;
-        auto r = Rectangle<float> (0, 0, (float) w, (float) h).reduced (0.5f);
-        auto base = box.findColour (ComboBox::backgroundColourId);
-        if (down) base = base.darker (0.06f);
-        g.setGradientFill (ColourGradient (base.brighter (0.06f), 0, r.getY(), base.darker (0.05f), 0, r.getBottom(), false));
-        g.fillRoundedRectangle (r, 3.0f);
-        g.setColour (box.findColour (ComboBox::outlineColourId));
-        g.drawRoundedRectangle (r, 3.0f, 1.0f);
-        g.setColour (Colours::white.withAlpha (0.55f));
-        g.drawLine (r.getX() + 3.0f, r.getY() + 1.0f, r.getRight() - 3.0f, r.getY() + 1.0f, 1.0f);
-
+        g.setColour (down || box.isMouseOver (true) ? Colours::white.withAlpha (0.50f) : ui::veil);
+        g.fillRoundedRectangle (0, 0, (float) w, (float) h, (float) h * 0.5f);
         Path arrow;
-        const float ax = (float) w - 13.0f, ay = (float) h * 0.5f;
-        arrow.startNewSubPath (ax - 3.5f, ay - 1.5f);
+        const float ax = (float) w - 17.0f, ay = (float) h * 0.5f;
+        arrow.startNewSubPath (ax - 4.0f, ay - 2.0f);
         arrow.lineTo (ax, ay + 2.0f);
-        arrow.lineTo (ax + 3.5f, ay - 1.5f);
-        g.setColour (box.findColour (ComboBox::arrowColourId).withAlpha (box.isEnabled() ? 0.85f : 0.35f));
-        g.strokePath (arrow, PathStrokeType (1.4f, PathStrokeType::curved, PathStrokeType::rounded));
+        arrow.lineTo (ax + 4.0f, ay - 2.0f);
+        g.setColour (ui::ink);
+        g.strokePath (arrow, PathStrokeType (1.6f, PathStrokeType::curved, PathStrokeType::rounded));
     }
-
-    juce::Font getComboBoxFont (juce::ComboBox&) override { return ui::font (12.0f, 2); }
-    juce::Font getPopupMenuFont() override { return ui::font (13.0f, 1); }
-
+    juce::Font getComboBoxFont (juce::ComboBox&) override { return ui::font (14.0f, 1); }
+    juce::Font getPopupMenuFont() override { return ui::font (14.0f, 1); }
     void positionComboBoxText (juce::ComboBox& box, juce::Label& label) override
     {
-        label.setBounds (6, 1, box.getWidth() - 26, box.getHeight() - 2);
+        label.setBounds (8, 0, box.getWidth() - 36, box.getHeight());
         label.setFont (getComboBoxFont (box));
+    }
+    void drawComboBoxTextWhenNothingSelected (juce::Graphics& g, juce::ComboBox& box, juce::Label& label) override
+    {
+        g.setColour (ui::ink);
+        g.setFont (getComboBoxFont (box));
+        g.drawText (box.getTextWhenNothingSelected(), label.getBounds().withTrimmedLeft (6), juce::Justification::centredLeft, false);
     }
 
     // ---- tooltips
     juce::Rectangle<int> getTooltipBounds (const juce::String& text, juce::Point<int> pos, juce::Rectangle<int> parent) override
     {
         auto layout = tooltipLayout (text, 340.0f);
-        const int w = (int) std::ceil (layout.getWidth()) + 22, h = (int) std::ceil (layout.getHeight()) + 14;
+        const int w = (int) std::ceil (layout.getWidth()) + 26, h = (int) std::ceil (layout.getHeight()) + 18;
         return juce::Rectangle<int> (pos.x > parent.getCentreX() ? pos.x - (w + 12) : pos.x + 24,
                                      pos.y > parent.getCentreY() ? pos.y - (h + 6) : pos.y + 6, w, h).constrainedWithin (parent);
     }
 
     void drawTooltip (juce::Graphics& g, const juce::String& text, int w, int h) override
     {
-        auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h);
+        const auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h);
         g.setColour (findColour (juce::TooltipWindow::backgroundColourId));
-        g.fillRoundedRectangle (r, 3.0f);
+        g.fillRect (r);
         g.setColour (findColour (juce::TooltipWindow::outlineColourId));
-        g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
+        g.drawRect (r, 1.0f);
         // lay out with the same maximum width as getTooltipBounds, so the text wraps identically and is never cut
-        tooltipLayout (text, 340.0f).draw (g, r.reduced (11.0f, 7.0f));
+        tooltipLayout (text, 340.0f).draw (g, r.reduced (13.0f, 9.0f));
     }
 
 private:
