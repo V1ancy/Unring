@@ -67,7 +67,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout UnringProcessor::createLayou
     auto pc = AudioParameterFloatAttributes().withLabel ("%")
                   .withStringFromValueFunction ([] (float v, int) { return num (v, 0) + " %"; })
                   .withValueFromStringFunction ([] (const String& t) { return parseNum (t); });
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "sens", 2 }, u8 ("Sensibilit\xc3\xa9"), NormalisableRange<float> (0.0f, 100.0f, 1.0f), 60.0f, pc));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "sens", 2 }, u8 ("Sensibilit\xc3\xa9"), NormalisableRange<float> (0.0f, 100.0f, 1.0f), 50.0f, pc));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "ring", 1 }, "Ring", logRange (10.0f, 500.0f), 30.0f, ms));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "depth", 1 }, "Depth", NormalisableRange<float> (0.0f, 24.0f, 0.5f), 9.0f, db));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "excess", 2 }, u8 ("Exc\xc3\xa8s"), StringArray { "Couper", "Diffuser" }, 0));

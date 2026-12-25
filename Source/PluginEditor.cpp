@@ -13,8 +13,8 @@ const char* chanTip[4] = {
 };
 const char* widthName[2] = { "étroit", "large" };
 const char* widthTip[2] = {
-    "Étroit : vise les résonances fines (sifflement, mode de pièce, note qui dépasse). Les harmoniques d'une note seule sont laissées en place.",
-    "Large : une cloche dynamique large, qui suit les bosses du timbre (dureté, nasal, caisse) et les ramène vers la courbe du son. "
+    "Étroit : cherche les fréquences qui ressortent le plus de la plage et ne baisse qu'elles, trois au maximum. Le reste n'est pas touché.",
+    "Large : une seule cloche dynamique, posée sur la zone qui ressort le plus (dureté, nasal, caisse). "
     "Laisse les pics fins au mode étroit."
 };
 const char* excessName[2] = { "couper", "diffuser" };
@@ -262,7 +262,7 @@ UnringView::UnringView (UnringProcessor& p) : proc (p), spectrum (p)
     }
     sensKnob.setTooltip (fr (sensTip));
     sensAtt = std::make_unique<SliderAtt> (proc.apvts, "sens", sensKnob);
-    sensKnob.setDoubleClickReturnValue (true, 60.0);
+    sensKnob.setDoubleClickReturnValue (true, 50.0);
     ringKnob.setTooltip (fr (ringTip));
     ringAtt = std::make_unique<SliderAtt> (proc.apvts, "ring", ringKnob);
     ringKnob.setDoubleClickReturnValue (true, 30.0);

@@ -10,7 +10,9 @@
 //     which all stand out together, are left alone.
 // Wide: the same comparison with a third-of-an-octave band against two octaves and a half: broad bumps of the
 // tone are held by a wide, moving bell, narrow peaks are left alone.
-// What exceeds both by more than the margin set by Sensitivity is reduced, but only gradually, over the
+// Choice: only the most prominent spots are treated, up to three in narrow (0.3 octave apart at least), one in wide. How far
+// each frequency stands out is remembered over about a second, so the target is the one that keeps coming back.
+// A chosen spot gets a rounded cut, as deep as it exceeds the margin at that moment, installed gradually over the
 // Ring time: an attack passes, what rings on is held back. Empty bins are left out
 // of the comparison, and nothing is reduced below -60 dBFS RMS (silence gate).
 // Every reduction is capped at Depth. Cut <-> Diffuse: removed energy is either
@@ -90,7 +92,7 @@ public:
         double lo = 2500, hi = 12000;
         int channels = stereo;
         bool wide = false;
-        double sens = 60, ringMs = 30, depthDb = 9, diffuse = 0;   // sens in %
+        double sens = 50, ringMs = 30, depthDb = 9, diffuse = 0;   // sens in %
         bool delta = false, bypass = false;
     };
 
@@ -124,6 +126,8 @@ public:
             mag[c].assign ((size_t) half + 1, 0.0f);
             slow[c].assign ((size_t) half + 1, 0.0f);
             gain[c].assign ((size_t) half + 1, 1.0f);
+            score[c].assign ((size_t) half + 1, 0.0f);
+            std::fill (std::begin (targets[c]), std::end (targets[c]), 0);
         }
         det.assign ((size_t) half + 1, 0.0f);
         cs.assign ((size_t) half + 2, 0.0);
@@ -206,6 +210,8 @@ private:
         avgC = (float) std::exp (-hopSec / 0.030);
         fallC = (float) std::exp (-hopSec / 0.008);
         ringC = (float) (1.0 - std::exp (-hopSec / (std::max (p.ringMs, 1.0) / 1000.0)));
+        scoreC = (float) (1.0 - std::exp (-hopSec / (p.wide ? 1.5 : 0.7)));
+        releaseC = (float) (1.0 - std::exp (-hopSec / 0.040));
         riskC = (float) std::exp (-hopSec / 3.0);
         // 60 % -> 2.4 dB above the surroundings for a resonance, 1.5 dB for a broad bump (which stands out less)
         margin = p.wide ? 6.0 - 0.075 * std::clamp (p.sens, 0.0, 100.0) : 12.0 - 0.16 * std::clamp (p.sens, 0.0, 100.0);
@@ -336,32 +342,77 @@ private:
         }
     }
 
+    // Which frequencies to work on. How far each one stands out is remembered over about a second, and only the
+    // most prominent spots are kept: up to three in narrow, a single one in wide. Everything else is left untouched.
+    void choose (int c)
+    {
+        auto& sc = score[c];
+        auto& t = targets[c];
+        const int most = p.wide ? 1 : maxTargets;
+        const double apart = p.wide ? 0.6 : 0.3;
+        if (gateOpen)
+            for (int k = 0; k <= half; ++k)
+            {
+                const float hit = wRange[(size_t) k] > 0.5f ? (float) std::clamp (excess[(size_t) k] - margin, 0.0, 12.0) : 0.0f;
+                sc[(size_t) k] += (hit - sc[(size_t) k]) * scoreC;
+            }
+        // the spots already being worked on are favoured a little, so that the choice does not flicker
+        auto worth = [&] (int k)
+        {
+            float v = sc[(size_t) k];
+            for (int i = 0; i < maxTargets; ++i)
+                if (t[i] > 0 && std::abs (std::log2 ((double) k / t[i])) < 0.06) return v * 1.35f;
+            return v;
+        };
+        int found[maxTargets] {}; float val[maxTargets] {};
+        for (int i = 0; i < most; ++i)
+        {
+            for (int k = 2; k < half; ++k)
+            {
+                if (sc[(size_t) k] < 0.25f) continue;
+                bool ok = true;
+                for (int j = 0; j < i; ++j) if (std::abs (std::log2 ((double) k / found[j])) < apart) ok = false;
+                if (ok && worth (k) > val[i]) { val[i] = worth (k); found[i] = k; }
+            }
+            if (found[i] == 0) break;
+            if (i > 0 && val[i] < 0.5f * val[0]) { found[i] = 0; break; }      // far behind the first: not a problem
+        }
+        for (int i = 0; i < maxTargets; ++i) t[i] = found[i];
+    }
+
     void detect (const std::vector<float>& m, int c)
     {
         measure (m, c);
-        auto& g = gain[c];
-        for (int k = 0; k <= half; ++k)
+        choose (c);
+        std::fill (cut.begin(), cut.end(), 0.0f);
+        const double near = p.wide ? 0.12 : 0.03, sigma = p.wide ? 0.28 : 0.055;       // octaves
+        for (int i = 0; i < maxTargets; ++i)
         {
-            const double over = excess[(size_t) k] - margin;                 // soft knee
-            const double red = over > knee ? over : over > -knee ? (over + knee) * (over + knee) / (4.0 * knee) : 0.0;
-            cut[(size_t) k] = (float) std::min ((double) depth, red);
-        }
-        // wide: two moving averages over a third of an octave round the cut into a bell
-        for (int pass = 0; p.wide && pass < 2; ++pass)
-        {
-            ci[0] = 0.0;
-            for (int k = 0; k <= half; ++k) ci[(size_t) k + 1] = ci[(size_t) k] + cut[(size_t) k];
-            for (int k = 0; k <= half; ++k)
+            const int t = targets[c][i];
+            if (t <= 0) continue;
+            // how much it stands out at this very moment sets the depth
+            double ex = -100.0;
+            const int r = std::max (1, (int) std::lround (t * (std::pow (2.0, near) - 1.0)));
+            for (int k = std::max (1, t - r); k <= std::min (half, t + r); ++k) ex = std::max (ex, (double) excess[(size_t) k]);
+            const double over = ex - margin;                                          // soft knee
+            const double red = (p.wide ? 0.65 : 0.8) * (over > knee ? over : over > -knee ? (over + knee) * (over + knee) / (4.0 * knee) : 0.0);
+            const double sure = std::clamp ((score[c][(size_t) t] - 0.25) / 0.75, 0.0, 1.0);
+            const double d = std::min ((double) depth, red) * sure;
+            if (d < 0.02) continue;
+            const double bins = std::max (sigma, 1.2 / (t * 0.6931));                  // never thinner than the analysis
+            const int from = std::max (1, (int) (t * std::pow (2.0, -3.5 * bins))), to = std::min (half, (int) (t * std::pow (2.0, 3.5 * bins)) + 1);
+            for (int k = from; k <= to; ++k)
             {
-                const int hw = (int) std::lround (k * (wideRatio - 1.0)), a = std::max (0, k - hw), b = std::min (half, k + hw);
-                cut[(size_t) k] = (float) ((ci[(size_t) b + 1] - ci[(size_t) a]) / (b - a + 1));
+                const double x = std::log2 ((double) k / t) / bins;
+                cut[(size_t) k] = std::max (cut[(size_t) k], (float) (d * std::exp (-0.5 * x * x)));
             }
         }
+        auto& g = gain[c];
         for (int k = 0; k <= half; ++k)
         {
             const float target = -cut[(size_t) k] * wRange[(size_t) k];
             const float now = 20.0f * std::log10 (std::max (g[(size_t) k], 1e-5f));
-            g[(size_t) k] = std::pow (10.0f, (now + (target - now) * (target < now ? ringC : 0.5f)) / 20.0f);
+            g[(size_t) k] = std::pow (10.0f, (now + (target - now) * (target < now ? ringC : releaseC)) / 20.0f);
         }
     }
 
@@ -445,7 +496,7 @@ private:
 
         // deepest reduction among the bins within 40 dB of the loudest one of the range
         {
-            float top = 0, deep = 0, most = 0; int at = 0;
+            float top = 0, deep = 0;
             auto lvlOf = [&] (int k) { return p.channels == stereo ? det[(size_t) k] : std::max (procM ? mag[0][(size_t) k] : 0.0f, procS ? mag[1][(size_t) k] : 0.0f); };
             for (int k = 1; k < half; ++k) if (wRange[(size_t) k] > 0.01f) top = std::max (top, lvlOf (k));
             for (int k = 1; k < half; ++k)
@@ -455,13 +506,14 @@ private:
                 if (procS) gk = std::min (gk, gain[1][(size_t) k]);
                 const float lv = lvlOf (k);
                 if (lv > top * 0.01f) deep = std::max (deep, 1.0f - gk);
-                if (lv * (1.0f - gk) > most) { most = lv * (1.0f - gk); at = k; }
             }
             const float now = -20.0f * std::log10 (std::max (1.0f - deep, 1e-4f));
             if (resetMax.exchange (false)) grHold = 0;
             grHold = std::max (grHold, now);
             grNowDb = now; grMaxDb = grHold;
-            if (now > 0.3f) grNowHz = (float) (at * binHz);
+            // the frequency shown is the first target, the one that stands out most
+            const int at = procM && targets[0][0] > 0 ? targets[0][0] : procS ? targets[1][0] : 0;
+            if (at > 0) grNowHz = (float) (at * binHz);
         }
 
         // display
@@ -486,12 +538,12 @@ private:
     Params p;
     double sr = 48000, binHz = 23.4, rangeLo = -1, rangeHi = -1, margin = 4, knee = 3;
     int N = 0, hop = 0, half = 0, pos = 0, hopCount = 0;
-    float scale = 1, magRef = 1, avgC = 0.7f, fallC = 0.3f, ringC = 0.2f, riskC = 0.99f, depth = 9, diffuse = 0, grHold = 0;
+    float scale = 1, magRef = 1, avgC = 0.7f, fallC = 0.3f, ringC = 0.2f, releaseC = 0.2f, scoreC = 0.02f, riskC = 0.99f, depth = 9, diffuse = 0, grHold = 0;
     float bypassMix = 0;
     uint32_t rng = 0x1234567u;
 
     FFT fft;
-    std::vector<float> win, in[2], out[2], dry[2], mag[2], slow[2], gain[2];
+    std::vector<float> win, in[2], out[2], dry[2], mag[2], slow[2], gain[2], score[2];
     std::vector<cpx> spec[2];
     std::vector<float> det, excess, cut, wRange, risk, smMag, smGR;
     std::vector<double> cs, ci;
@@ -499,6 +551,8 @@ private:
     std::vector<float> lvl;
     std::vector<std::vector<float>> st;
     double meanSq[2] {};
+    static constexpr int maxTargets = 3;
+    int targets[2][maxTargets] {};
     bool gateOpen = true;
     float contentFloor = 1e-6f;
 };

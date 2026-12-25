@@ -160,13 +160,24 @@ int main()
         ur::Engine::Params p; p.lo = 500; p.hi = 12000; p.wide = true;
         auto o = runEngine (mono (x), p);
         auto red = [&] (double a, double b) { return bandDb (x, a, b, n - lat, 65536) - bandDb (o.l, a, b, n, 65536); };
-        check (red (2700, 3300) > 2.0, "wide: 3 kHz bump lowered (dB)", red (2700, 3300));
+        check (red (2700, 3300) > 1.2, "wide: 3 kHz bump lowered (dB)", red (2700, 3300));
         check (red (700, 900) < 0.7 && red (9000, 11000) < 0.7, "wide: the rest is kept (dB)", red (700, 900));
         auto t = base; auto a = sine (n, 5000.0, 0.006f); for (size_t i = 0; i < n; ++i) t[i] += a[i];
         auto narrow = p; narrow.wide = false;
         auto ow = runEngine (mono (t), p), on = runEngine (mono (t), narrow);
         const double diff = bandDb (ow.l, 4970, 5030, n) - bandDb (on.l, 4970, 5030, n);
         check (diff > 1.5, "a thin peak is cut by narrow, not by wide (dB apart)", diff);
+    }
+    // 6d. five resonances of growing size: the biggest is held, the smallest is left alone
+    {
+        auto x = base; const double f[5] { 3000, 4100, 5600, 7600, 10300 }; const float a[5] { 0.05f, 0.004f, 0.02f, 0.003f, 0.0045f };
+        for (int q = 0; q < 5; ++q) { auto t = sine (n, f[q], a[q]); for (size_t i = 0; i < n; ++i) x[i] += t[i]; }
+        ur::Engine::Params p; p.lo = 2500; p.hi = 12000;
+        auto o = runEngine (mono (x), p);
+        auto red = [&] (double q) { return bandDb (x, q - 30, q + 30, n - lat, 65536) - bandDb (o.l, q - 30, q + 30, n, 65536); };
+        check (red (3000) > 5.0, "five peaks: the most prominent is reduced (dB)", red (3000));
+        int touched = 0; for (double q : f) touched += red (q) > 0.5;
+        check (touched <= 3, "five peaks: at most three are touched", touched);
     }
     // 7. delta at depth 0 is silent
     {

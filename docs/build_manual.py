@@ -16,7 +16,7 @@ pdfmetrics.registerFont(TTFont("BodyB", F + "DejaVuSans-Bold.ttf"))
 pdfmetrics.registerFont(TTFont("BodyI", F + "DejaVuSans-Oblique.ttf"))
 pdfmetrics.registerFontFamily("Body", normal="Body", bold="BodyB", italic="BodyI", boldItalic="BodyB")
 
-VERSION = "2.0"
+VERSION = "2.1"
 ACCENT = colors.HexColor("#a5631b")
 INK = colors.HexColor("#2a2927")
 GREY = colors.HexColor("#6b6863")
@@ -113,9 +113,12 @@ P("Étroit", h2)
 P("Chaque fréquence est comparée deux fois : à la moyenne du spectre autour d'elle, et aux pics voisins. Elle n'est baissée "
   "que si elle dépasse des deux. C'est ce qui permet de laisser en place les harmoniques d'une note seule : elles sont hautes, "
   "mais elles ont des voisines de même taille.")
+P("Parmi ce qui dépasse, Unring ne garde que <b>les fréquences qui ressortent le plus</b>, trois au maximum, espacées d'au moins un tiers d'octave. "
+  "Il les choisit sur environ une seconde d'écoute : une résonance qui revient est retenue, une note de passage ne l'est pas. "
+  "Chacune reçoit un creux arrondi, aussi profond que le dépassement du moment. Le reste de la plage n'est pas touché.")
 P("Large", h2)
-P("La même comparaison, avec une bande d'un tiers d'octave au lieu d'une fréquence fine. Unring y répond par une cloche large, qui se "
-  "déplace et se creuse avec le son. Un pic fin ne la déclenche presque pas : c'est le travail du mode étroit.")
+P("La même comparaison, avec une bande d'un tiers d'octave au lieu d'une fréquence fine. Unring pose <b>une seule</b> cloche large, sur la zone qui "
+  "ressort le plus, et la creuse selon le son. Un pic fin ne la déclenche presque pas : c'est le travail du mode étroit.")
 P("Ring : le temps laissé à l'attaque", h2)
 P("La réduction s'installe pendant la durée <b>Ring</b>. À 30 ms, le claquement d'une caisse claire passe et la note qui suit est "
   "contenue. Plus court, Unring agit dès l'attaque. Plus long, il ne vise que ce qui traîne.")
@@ -134,7 +137,7 @@ table([
     ["Mode", "Étroit (défaut), Large", "Résonances fines, ou cloche dynamique large sur les bosses du timbre."],
     ["Canaux", "Stéréo (défaut), Mid, Side, M+S", "Stéréo liée, centre seul, côtés seuls, ou centre et côtés chacun avec sa détection."],
     ["Plage", "20 Hz à 20 kHz (défaut 2,5 à 12 kHz)", "Zone traitée, réglée par les poignées. Glissez l'intérieur pour la déplacer."],
-    ["Sensibilité", "0 à 100 % (défaut 60 %)", "À partir de quand une fréquence est jugée gênante. En étroit : elle doit dépasser d'environ 12 dB à 0 %, 2,4 dB à 60 %."],
+    ["Sensibilité", "0 à 100 % (défaut 50 %)", "À partir de quand une fréquence est jugée gênante. En étroit : elle doit dépasser d'environ 12 dB à 0 %, 4 dB à 50 %."],
     ["Ring", "10 à 500 ms (défaut 30 ms)", "Temps que met la réduction à s'installer."],
     ["Profondeur", "0 à 24 dB (défaut 9 dB)", "Réduction maximale. Au-delà de 12 dB, l'échelle de l'écran passe à 24 dB."],
     ["Ce qui dépasse", "Couper (défaut), Diffuser", "Baissé, ou réinjecté avec une phase aléatoire."],
