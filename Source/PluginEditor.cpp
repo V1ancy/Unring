@@ -4,22 +4,6 @@ namespace
 {
 using ui::fr;
 
-const char* detName[3] = { "ring", "de-ess", "tame" };
-const char* detTip[3] = {
-    "Ring. Limite la durée des résonances étroites : un pic peut sonner librement sur l'attaque, puis il est atténué "
-    "s'il traîne au-delà du temps Ring. Pour les modes de pièce, les sifflements de micro, le ring d'une caisse claire. "
-    "Le caractère (baffle, caisse) reste, parce qu'il est bref.",
-    "De-ess. Compare l'énergie de la plage au reste du spectre et baisse toute la plage quand elle domine, jusqu'au seuil. "
-    "Pour les sifflantes : règle la plage vers 4,5 à 10 kHz. Un peu de Diffuse adoucit sans zézaiement.",
-    "Tame. Correction lente des bosses larges du timbre (honk, harshness), par rapport à la propre courbe de la source "
-    "lissée sur une octave et demie : la pente générale et le caractère restent. Ne touche pas les résonances étroites (mode Ring)."
-};
-const char* srcName[2] = { "mix", "solo" };
-const char* srcTip[2] = {
-    "Mix : chaque fréquence est comparée à la moyenne de sa bande. Pour les mix, les bus et tout ce qui joue plusieurs sons à la fois.",
-    "Solo : chaque pic est comparé aux pics voisins. Pour une voix ou un instrument seul : ses harmoniques ne sont plus prises pour des "
-    "résonances, seule celle qui dépasse des autres est traitée. Agit sur Ring et sur les zones rouges."
-};
 const char* chanName[4] = { "stéréo", "mid", "side", "m+s" };
 const char* chanTip[4] = {
     "Stéréo liée : même correction sur les deux canaux, détectée sur l'ensemble.",
@@ -27,36 +11,30 @@ const char* chanTip[4] = {
     "Ne traite que les côtés (side). Le mid passe intact.",
     "Traite le mid et le side séparément, chacun avec sa propre détection."
 };
-const char* ctxTip[3] = {
-    "Ring : temps pendant lequel une résonance peut sonner librement après une attaque. Au-delà, elle perd 20 dB par durée Ring, "
-    "dans la limite de la profondeur. Court : plus sec. Long : ne vise que ce qui traîne vraiment.",
-    "Seuil : niveau de la plage par rapport au reste du spectre au-dessus duquel le de-esser agit. Plus bas : plus de sifflantes traitées.",
-    "Vitesse : vitesse à laquelle Tame suit le timbre. Lent : correction stable, comme un EQ. Rapide : suit le jeu note à note. 30 à 60 ms : réagit coup par coup sur une batterie ou un mix percussif."
+const char* widthName[2] = { "étroit", "large" };
+const char* widthTip[2] = {
+    "Étroit : vise les résonances fines (sifflement, mode de pièce, note qui dépasse). Les harmoniques d'une note seule sont laissées en place.",
+    "Large : une cloche dynamique large, qui suit les bosses du timbre (dureté, nasal, caisse) et les ramène vers la courbe du son. "
+    "Laisse les pics fins au mode étroit."
 };
+const char* excessName[2] = { "couper", "diffuser" };
+const char* excessTip[2] = {
+    "Couper : ce qui dépasse est baissé.",
+    "Diffuser : ce qui dépasse est réinjecté avec une phase aléatoire. La résonance s'émousse sans perte d'énergie."
+};
+const char* sensTip = "Sensibilité : à quel point une fréquence doit dépasser de ses voisines pour être réduite. Monte jusqu'à voir l'indicateur réagir "
+                      "sur la résonance gênante, puis vérifie avec Delta. À 0 %, presque rien n'est touché.";
+const char* ringTip = "Ring : temps que met la réduction à s'installer. Court (10 à 30 ms) : réagit à chaque coup. Long (100 ms et plus) : "
+                      "les attaques passent entières, seul ce qui traîne est retenu.";
 
 const juce::Colour red (0xffe0122f);   // resonance zones
-}
-
-// ================================================================ look
-void UnringLook::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float,
-                                   juce::Slider::SliderStyle, juce::Slider& s)
-{
-    using namespace juce;
-    // the whole width of the component, whatever margin JUCE keeps for its own thumb
-    ignoreUnused (x, y, w, h, pos);
-    const auto track = s.getLocalBounds().toFloat().withSizeKeepingCentre ((float) s.getWidth(), 30.0f);
-    g.setColour (Colours::white.withAlpha (0.40f));
-    g.fillRoundedRectangle (track, 15.0f);
-    const float t = (float) s.valueToProportionOfLength (s.getValue());
-    g.setColour (s.isMouseOverOrDragging() ? ui::charcoal.brighter (0.12f) : ui::charcoal);
-    g.fillRoundedRectangle (track.getX() + 4.0f + (track.getWidth() - 52.0f) * t, track.getY() + 4.0f, 44.0f, 22.0f, 11.0f);
 }
 
 // ================================================================ spectrum
 SpectrumView::SpectrumView (UnringProcessor& p) : proc (p)
 {
-    setTooltip (fr ("Spectre reçu (blanc) et ce qu'il en reste (framboise) : le blanc qui dépasse est ce qui est retiré. Zones rouges : "
-                    "fréquences qui résonnent souvent plus longtemps que le temps Ring, en moyenne sur 3 s. "
+    setTooltip (fr ("En blanc, le son. En framboise, depuis le haut, la réduction en cours : plus elle descend, plus Unring baisse cette fréquence (échelle à droite). Zones rouges : "
+                    "fréquences qui dépassent souvent de leurs voisines, en moyenne sur 3 s. "
                     "Glisse les poignées pour la plage, glisse l'intérieur pour la déplacer, double-clic sur une zone rouge pour y caler la plage."));
 }
 
@@ -196,22 +174,37 @@ void SpectrumView::paint (juce::Graphics& g)
         if (risk > rmax) { rmax = risk; fmax = hz; }
     }
 
-    // what comes in, in white, and what is left of it, in the plugin's colour: the white showing above is what is removed
-    Path in, kept;
+    // the sound, in the background
+    Path in;
     in.startNewSubPath (p.getX(), p.getBottom());
-    kept.startNewSubPath (p.getX(), p.getBottom());
+    for (float x = p.getX(); x <= p.getRight(); x += 1.0f)
+        in.lineTo (x, p.getBottom() - jlimit (0.0f, 1.0f, 1.0f + sample (e.dispMag, hzOf (x)) / 90.0f) * p.getHeight() * 0.72f);
+    in.lineTo (p.getRight(), p.getBottom()); in.closeSubPath();
+    g.setColour (Colours::white.withAlpha (0.55f));
+    g.fillPath (in);
+
+    // the reduction, in front: it hangs from the top, on its own scale (the whole height is 12 or 24 dB)
+    const float full = proc.apvts.getRawParameterValue ("depth")->load() > 12.0f ? 24.0f : 12.0f;
+    for (int k = 1; k < 4; ++k)
+    {
+        const float y = p.getY() + p.getHeight() * (float) k / 4.0f;
+        g.setColour (ui::ink.withAlpha (0.12f));
+        g.fillRect (p.getX(), y, p.getWidth(), 1.0f);
+        ui::text (g, fr ("\xe2\x88\x92") + String (roundToInt (full * (float) k / 4.0f)), { p.getRight() - 30.0f, y - 15.0f, 28.0f, 14.0f }, 11.0f, 1, Justification::centredRight);
+    }
+    Path cut, line;
+    cut.startNewSubPath (p.getX(), p.getY());
     for (float x = p.getX(); x <= p.getRight(); x += 1.0f)
     {
-        const float hz = hzOf (x), db = sample (e.dispMag, hz), gr = jmin (0.0f, sample (e.dispGR, hz));
-        in.lineTo   (x, p.getY() + jlimit (0.0f, 1.0f, -db / 90.0f) * p.getHeight());
-        kept.lineTo (x, p.getY() + jlimit (0.0f, 1.0f, -(db + gr) / 90.0f) * p.getHeight());
+        const float y = p.getY() + jlimit (0.0f, 1.0f, -sample (e.dispGR, hzOf (x)) / full) * p.getHeight();
+        cut.lineTo (x, y);
+        if (line.isEmpty()) line.startNewSubPath (x, y); else line.lineTo (x, y);
     }
-    in.lineTo (p.getRight(), p.getBottom());   in.closeSubPath();
-    kept.lineTo (p.getRight(), p.getBottom()); kept.closeSubPath();
-    g.setColour (Colours::white.withAlpha (0.88f));
-    g.fillPath (in);
+    cut.lineTo (p.getRight(), p.getY()); cut.closeSubPath();
+    g.setColour (ui::deep.withAlpha (0.78f));
+    g.fillPath (cut);
     g.setColour (ui::deep);
-    g.fillPath (kept);
+    g.strokePath (line, PathStrokeType (2.5f, PathStrokeType::curved));
 
     // handles
     g.setColour (ui::charcoal);
@@ -228,19 +221,16 @@ UnringView::UnringView (UnringProcessor& p) : proc (p), spectrum (p)
 {
     setLookAndFeel (&lnf);
 
-    for (int i = 0; i < 3; ++i)
-    {
-        detBtn[i].setButtonText (detName[i]);
-        detBtn[i].setTooltip (fr (detTip[i]));
-        detBtn[i].onClick = [this, i] { setParam ("detector", (float) i); };
-        addAndMakeVisible (detBtn[i]);
-    }
     for (int i = 0; i < 2; ++i)
     {
-        srcBtn[i].setButtonText (srcName[i]);
-        srcBtn[i].setTooltip (fr (srcTip[i]));
-        srcBtn[i].onClick = [this, i] { setParam ("source", (float) i); };
-        addAndMakeVisible (srcBtn[i]);
+        widthBtn[i].setButtonText (fr (widthName[i]));
+        widthBtn[i].setTooltip (fr (widthTip[i]));
+        widthBtn[i].onClick = [this, i] { setParam ("width", (float) i); };
+        addAndMakeVisible (widthBtn[i]);
+        excessBtn[i].setButtonText (excessName[i]);
+        excessBtn[i].setTooltip (fr (excessTip[i]));
+        excessBtn[i].onClick = [this, i] { setParam ("excess", (float) i); };
+        addAndMakeVisible (excessBtn[i]);
     }
     for (int i = 0; i < 4; ++i)
     {
@@ -262,7 +252,7 @@ UnringView::UnringView (UnringProcessor& p) : proc (p), spectrum (p)
     addAndMakeVisible (tipsBtn);
     tipsAtt = std::make_unique<ButtonAtt> (proc.apvts, "tips", tipsBtn);
 
-    for (auto* k : { &ctxKnob, &depthKnob })
+    for (auto* k : { &sensKnob, &ringKnob, &depthKnob })
     {
         k->setRotaryParameters (juce::MathConstants<float>::pi * -0.75f, juce::MathConstants<float>::pi * 0.75f, true);
         k->setMouseDragSensitivity (220);
@@ -270,25 +260,23 @@ UnringView::UnringView (UnringProcessor& p) : proc (p), spectrum (p)
         k->onValueChange = [this] { repaint(); };
         addAndMakeVisible (*k);
     }
+    sensKnob.setTooltip (fr (sensTip));
+    sensAtt = std::make_unique<SliderAtt> (proc.apvts, "sens", sensKnob);
+    sensKnob.setDoubleClickReturnValue (true, 60.0);
+    ringKnob.setTooltip (fr (ringTip));
+    ringAtt = std::make_unique<SliderAtt> (proc.apvts, "ring", ringKnob);
+    ringKnob.setDoubleClickReturnValue (true, 30.0);
     depthKnob.setTooltip (fr ("Profondeur : réduction maximale, en dB. Quoi qu'il arrive, Unring ne retire jamais plus que cette valeur."));
     depthAtt = std::make_unique<SliderAtt> (proc.apvts, "depth", depthKnob);
     depthKnob.setDoubleClickReturnValue (true, 9.0);
 
-    diffuseFader.setTooltip (fr ("Couper / Diffuser : ce qui dépasse est atténué (couper) ou réinjecté avec une phase aléatoire (diffuser), "
-                                 "qui émousse la résonance sans retirer d'énergie. Entre les deux, un mélange."));
-    diffuseFader.setMouseDragSensitivity (220);
-    addAndMakeVisible (diffuseFader);
-    diffuseAtt = std::make_unique<SliderAtt> (proc.apvts, "diffuse", diffuseFader);
-    diffuseFader.setDoubleClickReturnValue (true, 0.0);
-
     deltaBtn.setButtonText ("delta");
-    deltaBtn.setTooltip (fr ("N'écoute que ce qui est retiré. Tu dois entendre la résonance, le honk ou la sifflante, pas le corps du son."));
+    deltaBtn.setTooltip (fr ("N'écoute que ce qui est retiré. Tu dois entendre la résonance, pas le corps du son."));
     addAndMakeVisible (deltaBtn);
     deltaAtt = std::make_unique<ButtonAtt> (proc.apvts, "delta", deltaBtn);
 
     addAndMakeVisible (spectrum);
 
-    attachContextKnob (juce::jlimit (0, 2, (int) param ("detector")));
     setOpaque (true);
     setSize (baseW, baseH);
     startTimerHz (30);
@@ -299,21 +287,6 @@ UnringView::~UnringView()
     stopTimer();
     tooltipWindow.reset();
     setLookAndFeel (nullptr);
-}
-
-void UnringView::attachContextKnob (int det)
-{
-    static const char* ids[3] = { "ring", "deessthr", "speed" };
-    static const char* titles[3] = { "ring", "seuil", "vitesse" };
-    static const double defaults[3] = { 60.0, -8.0, 800.0 };
-    ctxAtt.reset();
-    ctxDetector = det;
-    ctxId = ids[det];
-    ctxTitle = titles[det];
-    ctxAtt = std::make_unique<SliderAtt> (proc.apvts, ctxId, ctxKnob);
-    ctxKnob.setDoubleClickReturnValue (true, defaults[det]);
-    ctxKnob.setTooltip (fr (ctxTip[det]));
-    repaint();
 }
 
 void UnringView::setParam (const juce::String& id, float value)
@@ -340,47 +313,78 @@ void UnringView::resized()
     bypassBtn.setTopLeftPosition (bypassBtn.getX(), 41);
     tipsBtn.setTopLeftPosition (tipsBtn.getX(), 41);
 
-    detTrack  = ui::placeSegment ({ &detBtn[0], &detBtn[1], &detBtn[2] }, 232, 41);
-    srcTrack  = ui::placeSegment ({ &srcBtn[0], &srcBtn[1] }, detTrack.getRight() + 22, 41);
-    chanTrack = ui::placeSegment ({ &chanBtn[0], &chanBtn[1], &chanBtn[2], &chanBtn[3] }, srcTrack.getRight() + 22, 41);
+    widthTrack = ui::placeSegment ({ &widthBtn[0], &widthBtn[1] }, 252, 41);
+    chanTrack = ui::placeSegment ({ &chanBtn[0], &chanBtn[1], &chanBtn[2], &chanBtn[3] }, widthTrack.getRight() + 24, 41);
 
-    spectrum.setBounds (20, 100, 880, 246);
+    spectrum.setBounds (20, 100, 720, 246);
 
-    ui::placeKnob (ctxKnob, 80, 420, 30);
-    ui::placeKnob (depthKnob, 200, 420, 30);
-    diffuseFader.setBounds (310, 404, 380, 30);
-    deltaTrack = ui::placeSegment ({ &deltaBtn }, 740, 404);
+    ui::placeKnob (sensKnob, 80, 420, 30);
+    ui::placeKnob (ringKnob, 196, 420, 30);
+    ui::placeKnob (depthKnob, 312, 420, 30);
+    excessTrack = ui::placeSegment ({ &excessBtn[0], &excessBtn[1] }, 430, 404);
+    deltaTrack = ui::placeSegment ({ &deltaBtn }, 752, 404);
 }
 
 void UnringView::timerCallback()
 {
-    const int det = juce::jlimit (0, 2, (int) param ("detector")), ch = juce::jlimit (0, 3, (int) param ("channels"));
-    for (int i = 0; i < 3; ++i) detBtn[i].setToggleState (i == det, juce::dontSendNotification);
+    const int ch = juce::jlimit (0, 3, (int) param ("channels"));
     for (int i = 0; i < 4; ++i) chanBtn[i].setToggleState (i == ch, juce::dontSendNotification);
-    const int src = juce::jlimit (0, 1, (int) param ("source"));
-    for (int i = 0; i < 2; ++i) srcBtn[i].setToggleState (i == src, juce::dontSendNotification);
-    if (det != ctxDetector) attachContextKnob (det);
+    for (int i = 0; i < 2; ++i)
+    {
+        widthBtn[i].setToggleState (i == (int) param ("width"), juce::dontSendNotification);
+        excessBtn[i].setToggleState (i == (int) param ("excess"), juce::dontSendNotification);
+    }
 
     const bool tips = param ("tips") > 0.5f;
     if (tips && tooltipWindow == nullptr) tooltipWindow = std::make_unique<juce::TooltipWindow> (this, 600);
     else if (! tips && tooltipWindow != nullptr) tooltipWindow.reset();
 
+    grShown = std::max (proc.engine.grNowDb.load(), grShown * 0.8f);
     spectrum.repaint();
+    repaint (grPanel);
+}
+
+void UnringView::mouseDown (const juce::MouseEvent& e)
+{
+    if (grPanel.contains (e.getPosition())) proc.engine.resetMax = true;
+}
+
+// Gain reduction: the deepest cut right now and where it is, the held maximum; one LED per 1.5 dB
+void UnringView::drawMeter (juce::Graphics& g)
+{
+    using namespace juce;
+    ui::drawPanel (g, grPanel);
+    auto& e = proc.engine;
+    const float mx = e.grMaxDb.load();
+    constexpr int leds = 16;
+    const float x = (float) grPanel.getX() + 16, top = (float) grPanel.getY() + 16, pitch = ((float) grPanel.getHeight() - 32.0f) / (float) leds;
+    for (int k = 0; k < leds; ++k)
+    {
+        const float at = 1.5f * (float) k + 0.5f;
+        const bool lit = grShown >= at, held = ! lit && mx >= at && mx < at + 1.5f;
+        g.setColour (lit ? ui::deep : held ? ui::deep.withAlpha (0.5f) : ui::off);
+        g.fillRoundedRectangle (x, top + (float) k * pitch, 26.0f, pitch - 4.0f, (pitch - 4.0f) * 0.5f);
+    }
+    auto db = [] (float v) { return v < 0.05f ? String ("0") : fr ("\xe2\x88\x92") + String (v, 1).replaceCharacter ('.', ','); };
+    const float tx = x + 38, w = 92;
+    ui::text (g, fr ("réduction"), { tx, 114, w, 18 }, 13.0f, 1);
+    ui::text (g, db (grShown), { tx, 131, w, 34 }, 28.0f, 2);
+    ui::text (g, grShown > 0.3f ? "dB, " + freqText (e.grNowHz.load()) : String ("dB"), { tx, 165, w + 6, 18 }, 12.0f, 1);
+    ui::text (g, "max", { tx, 286, w, 18 }, 13.0f, 1, Justification::centredLeft, ui::deep);
+    ui::text (g, db (mx), { tx, 302, w, 28 }, 21.0f, 2, Justification::centredLeft, ui::deep);
 }
 
 void UnringView::paint (juce::Graphics& g)
 {
     ui::drawBackground (g, getLocalBounds().toFloat());
     ui::wordmark (g, "unring", 6);
-    ui::segment (g, detTrack, fr ("détecteur"));
-    ui::segment (g, srcTrack, "source");
     ui::segment (g, chanTrack, "canaux");
 
-    ui::knobCaption (g, ctxKnob, ctxTitle, paramText (ctxId));
+    ui::knobCaption (g, sensKnob, fr ("sensibilité"), paramText ("sens"));
+    ui::knobCaption (g, ringKnob, "ring", paramText ("ring"));
+    drawMeter (g);
     ui::knobCaption (g, depthKnob, "profondeur", paramText ("depth"));
-    const auto f = diffuseFader.getBounds().toFloat();
-    ui::text (g, fr ("excès"), { f.getX() + 4, f.getY() - 23, 100, 18 }, 13.0f, 2);
-    ui::text (g, "couper", { f.getX() + 4, f.getBottom() + 4, 100, 18 }, 13.0f);
-    ui::text (g, "diffuser", { f.getRight() - 104, f.getBottom() + 4, 100, 18 }, 13.0f, 1, juce::Justification::centredRight);
+    ui::segment (g, widthTrack, "mode");
+    ui::segment (g, excessTrack, fr ("ce qui dépasse"));
     ui::segment (g, deltaTrack, fr ("écoute"), false);
 }

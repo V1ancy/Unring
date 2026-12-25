@@ -1,30 +1,26 @@
 # Unring — Dietcoke audio
 
-Suppresseur de résonances qui ne rend pas le son sans vie : au lieu d'écraser tout pic qui dépasse, Unring juge les
-résonances à leur durée et ne garde la main que sur ce qui n'est pas musical. Trois détecteurs, une plage réglable à la
-souris sur le spectre, mid/side.
+Suppresseur de résonances pour le mixage et le mastering : il baisse une fréquence seulement pendant qu'elle dépasse de ses voisines.
 
-- **Ring** : un pic étroit peut sonner librement sur l'attaque, puis il perd 20 dB par durée Ring s'il traîne
-  (modes de pièce, sifflements de micro, ring de caisse claire). Le caractère bref (baffle, caisse) reste.
-- **De-ess** : énergie de la plage comparée au reste du spectre, réduction large bande jusqu'au seuil.
-- **Tame** : correction lente des bosses larges du timbre (honk, harshness) par rapport à la propre courbe de la
-  source lissée sur 1,5 octave, à la manière du Stabilizer d'Ozone mais sans courbe cible générique.
+- **Étroit** : résonances fines (sifflement, ring, note qui perce). Une fréquence n'est baissée que si elle dépasse à la fois de la moyenne autour
+  d'elle et des pics voisins : les harmoniques d'une note seule restent en place.
+- **Large** : cloche dynamique d'environ un tiers d'octave, qui suit les bosses du timbre (dureté, nasal, caisse).
+- **Sensibilité** : à partir de quand une fréquence est jugée gênante. **Ring** : temps laissé à l'attaque. **Profondeur** : réduction maximale.
+- **Couper / diffuser** : l'excès est baissé, ou réinjecté avec une phase aléatoire.
 
-Source (pour Ring et les zones rouges) : Mix compare chaque fréquence à la moyenne de sa bande ; Solo compare chaque pic
-aux pics voisins, pour qu'une voix ou un instrument seul ne voie pas ses harmoniques traitées comme des résonances.
-Les fréquences vides (au-dessus de la coupure d'un MP3 ou d'un sample filtré) sont exclues des comparaisons, et rien
-n'est réduit sous −60 dBFS RMS.
+La réduction descend du haut du spectre avec son échelle en dB ; un panneau donne la valeur à l'instant, sa fréquence et le maximum.
+Rien n'est réduit sous −60 dBFS RMS. Latence : 2048 échantillons (4096 au-delà de 64 kHz), compensée par le DAW.
 
-Depth plafonne toujours la réduction (dB). Cut / Diffuse : l'excès est atténué ou réinjecté avec une phase aléatoire.
-Zones rouges : fréquences qui résonnent souvent au-delà du temps Ring (moyenne 3 s) ; double-clic pour y caler la plage.
+![Interface](docs/interface.png)
 
-Latence : 2048 échantillons (4096 au-delà de 64 kHz), compensée par le DAW.
+## Télécharger
 
-VST3 (Windows, macOS) et AU (macOS), compilés par GitHub Actions : onglet Actions, dernier build, artefacts.
-Le prototype JSFX d'origine est dans `jsfx/Unring.jsfx`.
+Dernière version vérifiée (liens fixes) : [Unring Windows](https://github.com/V1ancy/Unring/releases/latest/download/Unring-Windows.zip), [Unring Mac](https://github.com/V1ancy/Unring/releases/latest/download/Unring-Mac.zip), [manuel](https://github.com/V1ancy/Unring/releases/latest/download/Unring_Manuel.pdf).
+
+## Build
 
 Build local : `cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release`
 Tests du moteur : `c++ -O2 -std=c++17 -ISource tests/engine_test.cpp -o engine_test && ./engine_test`
 Capture de l'interface : `cmake -B build -DUNRING_TESTS=ON && cmake --build build --target UnringSnapshot`
 
-![Interface](docs/interface.png)
+`jsfx/Unring.jsfx` est le prototype de la version 1, avec l'ancienne détection.

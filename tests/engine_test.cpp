@@ -67,25 +67,6 @@ std::vector<float> sine (size_t n, double f, float amp)
     return v;
 }
 
-// band-limited noise around fc (two-pole resonant bandpass)
-std::vector<float> bandNoise (size_t n, double fc, double q, float amp, unsigned seed)
-{
-    std::mt19937 g (seed);
-    std::normal_distribution<float> d (0.0f, 1.0f);
-    const double w0 = 2.0 * ur::kPi * fc / SR, alpha = std::sin (w0) / (2.0 * q);
-    const double b0 = alpha, b2 = -alpha, a0 = 1 + alpha, a1 = -2 * std::cos (w0), a2 = 1 - alpha;
-    double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
-    std::vector<float> v (n);
-    for (auto& s : v)
-    {
-        const double x = d (g);
-        const double y = (b0 * x + b2 * x2 - a1 * y1 - a2 * y2) / a0;
-        x2 = x1; x1 = x; y2 = y1; y1 = y;
-        s = amp * (float) y;
-    }
-    return v;
-}
-
 Stereo mono (const std::vector<float>& v) { return { v, v }; }
 
 double maxErr (const std::vector<float>& a, const std::vector<float>& ref, int delay, size_t from)
@@ -136,53 +117,56 @@ int main()
         const size_t burst = (size_t) (0.025 * SR), period = (size_t) (0.25 * SR);
         for (size_t i = 0; i < n; ++i)
             if (i % period < burst) x[i] += a[i] * (float) std::sin (ur::kPi * (double) (i % period) / burst);
-        ur::Engine::Params p; p.ringMs = 120;
-        auto o = runEngine (mono (x), p);
-        const double red = bandDb (x, 4950, 5050, n - lat, 32768) - bandDb (o.l, 4950, 5050, n, 32768);
-        check (red < 2.0, "ring: 25 ms bursts mostly kept (dB reduction)", red);
-    }
-    // 5. de-ess: loud sibilant band is pulled down, low content kept
-    {
-        auto x = sine (n, 200.0, 0.1f);
-        auto s = bandNoise (n, 7000.0, 1.5, 0.6f, 7);
-        const size_t period = (size_t) (0.4 * SR), len = (size_t) (0.15 * SR);
-        for (size_t i = 0; i < n; ++i) if (i % period < len) x[i] += s[i];
-        ur::Engine::Params p; p.detector = ur::Engine::deess; p.lo = 4500; p.hi = 10000; p.depthDb = 12;
-        auto o = runEngine (mono (x), p);
-        const double red = bandDb (x, 5000, 9000, n - lat, 65536) - bandDb (o.l, 5000, 9000, n, 65536);
-        const double low = bandDb (x, 180, 220, n - lat, 65536) - bandDb (o.l, 180, 220, n, 65536);
-        check (red > 3.0, "de-ess: sibilant band reduced (dB)", red);
-        check (std::abs (low) < 0.3, "de-ess: 200 Hz untouched (dB)", low);
-    }
-    // 6. tame: broad 1 kHz bump is flattened, its surroundings kept
-    {
-        auto x = noise (n, 0.05f, 9);
-        auto bump = bandNoise (n, 1000.0, 2.5, 0.25f, 10);
-        for (size_t i = 0; i < n; ++i) x[i] += bump[i];
-        ur::Engine::Params p; p.detector = ur::Engine::tame; p.lo = 300; p.hi = 5000; p.depthDb = 9; p.speedMs = 400;
-        auto o = runEngine (mono (x), p);
-        const double red = bandDb (x, 900, 1100, n - lat, 32768) - bandDb (o.l, 900, 1100, n, 32768);
-        const double side = bandDb (x, 3500, 4500, n - lat, 32768) - bandDb (o.l, 3500, 4500, n, 32768);
-        check (red > 2.0, "tame: 1 kHz bump reduced (dB)", red);
-        check (red > side + 1.5, "tame: bump reduced more than 4 kHz (dB difference)", red - side);
-    }
-    // 6b. tame at 30 ms works hit by hit: it lets go between two short hits, where 800 ms keeps cutting
-    {
-        auto x = noise (n, 0.03f, 21);
-        auto hit = bandNoise (n, 3500.0, 3.0, 0.4f, 22);
-        const size_t period = (size_t) (0.5 * 48000), len = (size_t) (0.06 * 48000);
-        for (size_t i = 0; i < n; ++i) if (i % period < len) x[i] += hit[i];
-        auto between = [&] (double ms)   // removed / input, in the second half of the gaps (dB)
+        double red[2]; int k = 0;
+        for (double ms : { 10.0, 300.0 })
         {
-            ur::Engine::Params p; p.detector = ur::Engine::tame; p.lo = 2000; p.hi = 8000; p.depthDb = 9; p.speedMs = ms; p.delta = true;
+            ur::Engine::Params p; p.ringMs = ms;
             auto o = runEngine (mono (x), p);
-            double e = 0, r = 0;
-            for (size_t i = 24000; i < n; ++i)
-                if (const size_t k = i - (size_t) lat; k % period > period / 2 && k % period < period - 3000) { e += (double) o.l[i] * o.l[i]; r += (double) x[k] * x[k]; }
-            return 10.0 * std::log10 (e / r + 1e-20);
-        };
-        const double diff = between (800) - between (30);
-        check (diff > 6.0, "tame: 30 ms lets go between hits (dB less removed than 800 ms)", diff);
+            red[k++] = bandDb (x, 4950, 5050, n - lat, 32768) - bandDb (o.l, 4950, 5050, n, 32768);
+        }
+        check (red[1] < 2.5 && red[0] > red[1] + 4.0, "ring 300 ms: 25 ms bursts mostly kept (dB), cut at 10 ms", red[1]);
+    }
+    // 5. sensitivity: more of it, more reduction; at 0 % music passes
+    {
+        auto x = base;
+        auto a = sine (n, 5000.0, 0.012f);
+        for (size_t i = 0; i < n; ++i) x[i] += a[i];
+        double red[3]; int k = 0;
+        for (double q : { 0.0, 50.0, 100.0 }) { ur::Engine::Params p; p.sens = q; p.depthDb = 18; auto o = runEngine (mono (x), p); red[k++] = bandDb (x, 4950, 5050, n - lat) - bandDb (o.l, 4950, 5050, n); }
+        check (red[0] < red[1] - 1.0 && red[1] < red[2] - 1.0, "sensitivity: 0 < 50 < 100 % (dB removed at 50 %)", red[1]);
+    }
+    // 6. the meter tells the deepest reduction, where it is, and holds the maximum until reset
+    {
+        auto x = base; auto a = sine (n, 5000.0, 0.2f);
+        for (size_t i = 0; i < n; ++i) x[i] += i < n / 2 ? a[i] : 0.0f;
+        ur::Engine e; ur::Engine::Params p; e.setParams (p); e.prepare (SR); e.setParams (p);
+        auto l = x, r = x; double hz = 0, now = 0;
+        for (size_t i = 0; i + 512 <= n; i += 512) { e.process (l.data() + i, r.data() + i, 512); if (i < n / 2) { hz = e.grNowHz.load(); now = e.grNowDb.load(); } }
+        check (std::abs (hz - 5000.0) < 60.0 && now > 8.0, "meter: deepest reduction found at 5 kHz (dB)", now);
+        check (e.grMaxDb.load() > 8.0 && e.grNowDb.load() < 3.0, "meter: maximum held after the resonance stops (dB)", e.grMaxDb.load());
+        e.resetMax = true; e.process (l.data(), r.data(), 512);
+        check (e.grMaxDb.load() < 3.0, "meter: reset (dB)", e.grMaxDb.load());
+    }
+    // 6b. plain noise is left alone: no random cuts
+    {
+        auto o = runEngine (mono (base), {});
+        check (std::abs (bandDb (base, 2500, 12000, n - lat, 65536) - bandDb (o.l, 2500, 12000, n, 65536)) < 0.6, "noise left alone (dB removed)", bandDb (base, 2500, 12000, n - lat, 65536) - bandDb (o.l, 2500, 12000, n, 65536));
+    }
+    // 6c. wide: a broad bump is lowered by a smooth bell, a narrow peak is left to the other mode
+    {
+        auto x = noise (n, 0.05f, 9); std::mt19937 g (10); std::normal_distribution<float> d (0.0f, 1.0f);
+        double y1 = 0, y2 = 0, x1 = 0, x2 = 0; const double w0 = 2 * ur::kPi * 3000 / SR, al = std::sin (w0) / 5.0;
+        for (auto& v : x) { const double w = d (g), y = (al * w - al * x2 + 2 * std::cos (w0) * y1 - (1 - al) * y2) / (1 + al); x2 = x1; x1 = w; y2 = y1; y1 = y; v += 0.25f * (float) y; }
+        ur::Engine::Params p; p.lo = 500; p.hi = 12000; p.wide = true;
+        auto o = runEngine (mono (x), p);
+        auto red = [&] (double a, double b) { return bandDb (x, a, b, n - lat, 65536) - bandDb (o.l, a, b, n, 65536); };
+        check (red (2700, 3300) > 2.0, "wide: 3 kHz bump lowered (dB)", red (2700, 3300));
+        check (red (700, 900) < 0.7 && red (9000, 11000) < 0.7, "wide: the rest is kept (dB)", red (700, 900));
+        auto t = base; auto a = sine (n, 5000.0, 0.006f); for (size_t i = 0; i < n; ++i) t[i] += a[i];
+        auto narrow = p; narrow.wide = false;
+        auto ow = runEngine (mono (t), p), on = runEngine (mono (t), narrow);
+        const double diff = bandDb (ow.l, 4970, 5030, n) - bandDb (on.l, 4970, 5030, n);
+        check (diff > 1.5, "a thin peak is cut by narrow, not by wide (dB apart)", diff);
     }
     // 7. delta at depth 0 is silent
     {
@@ -216,34 +200,20 @@ int main()
         check (d > 1.0, "diffuse keeps more energy than cut around 5 kHz (dB)", d);
     }
 
-    // 10. solo: the harmonics of a single sustained note are left alone, a resonance above them is not
+    // 10. the harmonics of a held note are left alone, a resonance between them is not
+    for (double f0 : { 110.0, 220.0 })
     {
-        auto note = [&] (bool withRes)
-        {
-            std::vector<float> x (n, 0.0f);
-            for (int h = 1; h <= 40; ++h)
-            {
-                const double f = 220.0 * h;
-                if (f > 20000) break;
-                const float a = 0.08f / (float) std::sqrt ((double) h);
-                for (size_t i = 0; i < n; ++i) x[i] += a * (float) std::sin (2.0 * ur::kPi * f * i / SR + h);
-            }
-            if (withRes) { auto r = sine (n, 3520.0 + 110.0, 0.12f); for (size_t i = 0; i < n; ++i) x[i] += r[i]; }
-            return x;
-        };
+        std::vector<float> x (n, 0.0f);
+        for (int h = 1; f0 * h < 18000.0; ++h)
+            for (size_t i = 0; i < n; ++i) x[i] += 0.08f / (float) std::sqrt ((double) h) * (float) std::sin (2.0 * ur::kPi * f0 * h * i / SR + h * h);
         ur::Engine::Params p; p.lo = 400; p.hi = 12000;
-        auto x = note (false);
-        auto mixOut = runEngine (mono (x), p);
-        p.source = ur::Engine::solo;
-        auto soloOut = runEngine (mono (x), p);
-        const double inE = bandDb (x, 400, 12000, n - lat), mixRed = inE - bandDb (mixOut.l, 400, 12000, n),
-                     soloRed = inE - bandDb (soloOut.l, 400, 12000, n);
-        check (soloRed < 1.0 && soloRed < mixRed - 2.0, "solo: harmonics of a held note kept (dB, mix shown next)", soloRed);
-        std::printf ("      (mix mode reduces the same note by %.2f dB)\n", mixRed);
-        auto xr = note (true);
-        auto resOut = runEngine (mono (xr), p);
-        const double res = bandDb (xr, 3600, 3660, n - lat) - bandDb (resOut.l, 3600, 3660, n);
-        check (res > 4.0, "solo: a resonance between the harmonics is still reduced (dB)", res);
+        auto o = runEngine (mono (x), p);
+        const double red = bandDb (x, 400, 12000, n - lat) - bandDb (o.l, 400, 12000, n);
+        check (red < 1.0, "held note: harmonics kept (dB removed)", red);
+        auto r = sine (n, 3630.0, 0.15f); auto y = x; for (size_t i = 0; i < n; ++i) y[i] += r[i];
+        auto q = runEngine (mono (y), p);
+        const double res = bandDb (y, 3610, 3650, n - lat) - bandDb (q.l, 3610, 3650, n);
+        check (res > 4.0, "held note: a resonance between the harmonics is reduced (dB)", res);
     }
     // 11. band-limited material: the edge of a 16 kHz brickwall cutoff is not taken for a peak
     {
@@ -261,11 +231,7 @@ int main()
         ur::Engine::Params p; p.lo = 8000; p.hi = 20000; p.depthDb = 12;
         auto o = runEngine (mono (x), p);
         const double edge = bandDb (x, 15000, 15990, (size_t) len - lat) - bandDb (o.l, 15000, 15990, (size_t) len);
-        check (edge < 1.0, "band-limited: cutoff edge untouched, Ring (dB)", edge);
-        p.detector = ur::Engine::tame;
-        auto t = runEngine (mono (x), p);
-        const double edgeT = bandDb (x, 15000, 15990, (size_t) len - lat) - bandDb (t.l, 15000, 15990, (size_t) len);
-        check (edgeT < 1.0, "band-limited: cutoff edge untouched, Tame (dB)", edgeT);
+        check (edge < 1.0, "band-limited: cutoff edge untouched (dB)", edge);
     }
     // 12. silence gate: a quiet ringing tone under -60 dBFS is left alone
     {

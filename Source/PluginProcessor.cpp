@@ -60,22 +60,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout UnringProcessor::createLayou
     auto db = AudioParameterFloatAttributes().withLabel ("dB")
                   .withStringFromValueFunction ([] (float v, int) { return num (v, 1) + " dB"; })
                   .withValueFromStringFunction ([] (const String& t) { return parseNum (t); });
-    auto mix = AudioParameterFloatAttributes()
-                   .withStringFromValueFunction ([] (float v, int)
-                   {
-                       return v < 0.02f ? String ("Cut") : v > 0.98f ? String ("Diffuse") : String ("Cut / Diffuse");
-                   });
-
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "detector", 1 }, "Detector", StringArray { "Ring", "De-ess", "Tame" }, 0));
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "source", 1 }, "Source", StringArray { "Mix", "Solo" }, 0));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "width", 2 }, "Largeur", StringArray { u8 ("\xc3\x89troit"), "Large" }, 0));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "channels", 1 }, "Channels", StringArray { "Stereo", "Mid", "Side", "M+S" }, 0));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "lo", 1 }, "Range Low", logRange (20.0f, 20000.0f), 2500.0f, hz));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "hi", 1 }, "Range High", logRange (20.0f, 20000.0f), 12000.0f, hz));
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "ring", 1 }, "Ring", logRange (10.0f, 500.0f), 60.0f, ms));
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "deessthr", 1 }, "De-ess Threshold", NormalisableRange<float> (-30.0f, 10.0f, 0.5f), -8.0f, db));
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "speed", 1 }, "Tame Speed", logRange (30.0f, 3000.0f), 800.0f, ms));
+    auto pc = AudioParameterFloatAttributes().withLabel ("%")
+                  .withStringFromValueFunction ([] (float v, int) { return num (v, 0) + " %"; })
+                  .withValueFromStringFunction ([] (const String& t) { return parseNum (t); });
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "sens", 2 }, u8 ("Sensibilit\xc3\xa9"), NormalisableRange<float> (0.0f, 100.0f, 1.0f), 60.0f, pc));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "ring", 1 }, "Ring", logRange (10.0f, 500.0f), 30.0f, ms));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "depth", 1 }, "Depth", NormalisableRange<float> (0.0f, 24.0f, 0.5f), 9.0f, db));
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "diffuse", 1 }, "Cut / Diffuse", NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.0f, mix));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "excess", 2 }, u8 ("Exc\xc3\xa8s"), StringArray { "Couper", "Diffuser" }, 0));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "delta", 1 }, "Delta", false));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "bypass", 1 }, "Bypass", false));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "tips", 1 }, "Tips", true));
@@ -86,16 +81,14 @@ void UnringProcessor::updateEngineParams()
 {
     auto v = [this] (const char* id) { return (double) apvts.getRawParameterValue (id)->load(); };
     ur::Engine::Params p;
-    p.detector = juce::jlimit (0, 2, (int) v ("detector"));
     p.channels = juce::jlimit (0, 3, (int) v ("channels"));
-    p.source = juce::jlimit (0, 1, (int) v ("source"));
     p.lo = v ("lo");
     p.hi = v ("hi");
+    p.sens = v ("sens");
     p.ringMs = v ("ring");
-    p.deessThrDb = v ("deessthr");
-    p.speedMs = v ("speed");
     p.depthDb = v ("depth");
-    p.diffuse = v ("diffuse");
+    p.diffuse = v ("excess") > 0.5 ? 1.0 : 0.0;
+    p.wide = v ("width") > 0.5;
     p.delta = v ("delta") > 0.5;
     p.bypass = v ("bypass") > 0.5;
     engine.setParams (p);

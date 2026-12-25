@@ -6,14 +6,6 @@
 
 juce::String freqText (float hz);
 
-class UnringLook : public WashLookAndFeel
-{
-public:
-    // Cut <-> Diffuse fader: a pill sliding in a translucent track. No number.
-    void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float pos, float, float,
-                           juce::Slider::SliderStyle, juce::Slider&) override;
-};
-
 // Spectrum, range handles, red zones, live gain reduction.
 class SpectrumView : public juce::Component, public juce::SettableTooltipClient
 {
@@ -55,6 +47,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;   // click on the meter: reset the held maximum
 
 private:
     using SliderAtt = juce::AudioProcessorValueTreeState::SliderAttachment;
@@ -64,24 +57,23 @@ private:
     void setParam (const juce::String& id, float value);
     float param (const juce::String& id) const;
     juce::String paramText (const juce::String& id) const;
-    void attachContextKnob (int detector);
+    void drawMeter (juce::Graphics&);
 
     UnringProcessor& proc;
-    UnringLook lnf;
+    WashLookAndFeel lnf;
 
-    juce::TextButton detBtn[3], srcBtn[2], chanBtn[4], bypassBtn { "bypass" };
+    juce::TextButton widthBtn[2], excessBtn[2], chanBtn[4], bypassBtn { "bypass" };
     juce::ToggleButton tipsBtn, deltaBtn;
-    juce::Slider ctxKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox },
-                 depthKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox },
-                 diffuseFader { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
-    std::unique_ptr<SliderAtt> ctxAtt, depthAtt, diffuseAtt;
+    juce::Slider sensKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox },
+                 ringKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox },
+                 depthKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
+    std::unique_ptr<SliderAtt> sensAtt, ringAtt, depthAtt;
     std::unique_ptr<ButtonAtt> tipsAtt, deltaAtt, bypassAtt;
     std::unique_ptr<juce::TooltipWindow> tooltipWindow;
     SpectrumView spectrum;
 
-    int ctxDetector = -1;
-    juce::String ctxId, ctxTitle;
-    juce::Rectangle<int> detTrack, srcTrack, chanTrack, deltaTrack;
+    juce::Rectangle<int> widthTrack, excessTrack, chanTrack, deltaTrack, grPanel { 752, 100, 148, 246 };
+    float grShown = 0;   // instant reduction: rises at once, falls in ~0.2 s
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UnringView)
 };
