@@ -27,6 +27,11 @@ const char* sensTip = "Sensibilité : à quel point une fréquence doit dépasse
 const char* ringTip = "Ring : temps que met la réduction à s'installer. Court (10 à 30 ms) : réagit à chaque coup. Long (100 ms et plus) : "
                       "les attaques passent entières, seul ce qui traîne est retenu.";
 
+const char* earTip = "Oreille : tient compte de la sensibilité de l'oreille. Vers 2,5 à 4 kHz, une petite bosse suffit à déclencher la réduction et passe avant "
+                     "une plus grosse située plus haut. À 0 %, toutes les fréquences sont jugées pareil.";
+const char* releaseTip = "Release : temps que met la réduction à se relâcher, donné à 3 kHz ; plus long en dessous, plus court au-dessus. "
+                         "Monte si ça pompe d'une note à l'autre, baisse si le son reste terne après la résonance.";
+
 const juce::Colour red (0xffe0122f);   // resonance zones
 }
 
@@ -252,7 +257,7 @@ UnringView::UnringView (UnringProcessor& p) : proc (p), spectrum (p)
     addAndMakeVisible (tipsBtn);
     tipsAtt = std::make_unique<ButtonAtt> (proc.apvts, "tips", tipsBtn);
 
-    for (auto* k : { &sensKnob, &ringKnob, &depthKnob })
+    for (auto* k : { &sensKnob, &earKnob, &ringKnob, &releaseKnob, &depthKnob })
     {
         k->setRotaryParameters (juce::MathConstants<float>::pi * -0.75f, juce::MathConstants<float>::pi * 0.75f, true);
         k->setMouseDragSensitivity (220);
@@ -266,6 +271,12 @@ UnringView::UnringView (UnringProcessor& p) : proc (p), spectrum (p)
     ringKnob.setTooltip (fr (ringTip));
     ringAtt = std::make_unique<SliderAtt> (proc.apvts, "ring", ringKnob);
     ringKnob.setDoubleClickReturnValue (true, 30.0);
+    earKnob.setTooltip (fr (earTip));
+    earAtt = std::make_unique<SliderAtt> (proc.apvts, "ear", earKnob);
+    earKnob.setDoubleClickReturnValue (true, 50.0);
+    releaseKnob.setTooltip (fr (releaseTip));
+    releaseAtt = std::make_unique<SliderAtt> (proc.apvts, "release", releaseKnob);
+    releaseKnob.setDoubleClickReturnValue (true, 200.0);
     depthKnob.setTooltip (fr ("Profondeur : réduction maximale, en dB. Quoi qu'il arrive, Unring ne retire jamais plus que cette valeur."));
     depthAtt = std::make_unique<SliderAtt> (proc.apvts, "depth", depthKnob);
     depthKnob.setDoubleClickReturnValue (true, 9.0);
@@ -319,10 +330,12 @@ void UnringView::resized()
     spectrum.setBounds (20, 100, 720, 246);
 
     ui::placeKnob (sensKnob, 80, 420, 30);
-    ui::placeKnob (ringKnob, 196, 420, 30);
-    ui::placeKnob (depthKnob, 312, 420, 30);
-    excessTrack = ui::placeSegment ({ &excessBtn[0], &excessBtn[1] }, 430, 404);
-    deltaTrack = ui::placeSegment ({ &deltaBtn }, 752, 404);
+    ui::placeKnob (earKnob, 192, 420, 30);
+    ui::placeKnob (ringKnob, 304, 420, 30);
+    ui::placeKnob (releaseKnob, 416, 420, 30);
+    ui::placeKnob (depthKnob, 528, 420, 30);
+    excessTrack = ui::placeSegment ({ &excessBtn[0], &excessBtn[1] }, 620, 404);
+    deltaTrack = ui::placeSegment ({ &deltaBtn }, 900 - ui::pillWidth (deltaBtn), 404);
 }
 
 void UnringView::timerCallback()
@@ -382,6 +395,8 @@ void UnringView::paint (juce::Graphics& g)
 
     ui::knobCaption (g, sensKnob, fr ("sensibilité"), paramText ("sens"));
     ui::knobCaption (g, ringKnob, "ring", paramText ("ring"));
+    ui::knobCaption (g, earKnob, "oreille", paramText ("ear"));
+    ui::knobCaption (g, releaseKnob, "release", paramText ("release"));
     drawMeter (g);
     ui::knobCaption (g, depthKnob, "profondeur", paramText ("depth"));
     ui::segment (g, widthTrack, "mode");

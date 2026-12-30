@@ -16,7 +16,7 @@ pdfmetrics.registerFont(TTFont("BodyB", F + "DejaVuSans-Bold.ttf"))
 pdfmetrics.registerFont(TTFont("BodyI", F + "DejaVuSans-Oblique.ttf"))
 pdfmetrics.registerFontFamily("Body", normal="Body", bold="BodyB", italic="BodyI", boldItalic="BodyB")
 
-VERSION = "2.1"
+VERSION = "2.2"
 ACCENT = colors.HexColor("#a5631b")
 INK = colors.HexColor("#2a2927")
 GREY = colors.HexColor("#6b6863")
@@ -122,6 +122,15 @@ P("La même comparaison, avec une bande d'un tiers d'octave au lieu d'une fréqu
 P("Ring : le temps laissé à l'attaque", h2)
 P("La réduction s'installe pendant la durée <b>Ring</b>. À 30 ms, le claquement d'une caisse claire passe et la note qui suit est "
   "contenue. Plus court, Unring agit dès l'attaque. Plus long, il ne vise que ce qui traîne.")
+S.append(CondPageBreak(35 * mm))
+P("Release : le relâchement", h2)
+P("Quand la résonance faiblit, la réduction se relâche pendant la durée <b>Release</b>, donnée à 3 kHz : plus longue en dessous, "
+  "plus courte au-dessus. À 200 ms, elle tient d'une note à l'autre au lieu de pomper. Plus longue, elle retient aussi un peu plus "
+  "l'attaque suivante à cette fréquence.")
+P("Oreille : juger comme on entend", h2)
+P("L'oreille est la plus sensible entre 2,5 et 4 kHz : une petite bosse y siffle alors qu'elle paraît anodine à l'écran. <b>Oreille</b> "
+  "suit la courbe d'isosonie standard (ISO 226) : dans cette zone, le seuil baisse, la fréquence est retenue plus vite et passe avant une bosse "
+  "plus haute mais moins gênante vers 8 kHz. À 0 %, toutes les fréquences sont jugées pareil.")
 P("Couper ou diffuser", h2)
 P("<b>Couper</b> baisse ce qui dépasse. <b>Diffuser</b> le réinjecte avec une phase aléatoire : la résonance perd sa netteté, "
   "mais l'énergie reste. En mastering, préférez Couper.")
@@ -139,6 +148,8 @@ table([
     ["Plage", "20 Hz à 20 kHz (défaut 2,5 à 12 kHz)", "Zone traitée, réglée par les poignées. Glissez l'intérieur pour la déplacer."],
     ["Sensibilité", "0 à 100 % (défaut 50 %)", "À partir de quand une fréquence est jugée gênante. En étroit : elle doit dépasser d'environ 12 dB à 0 %, 4 dB à 50 %."],
     ["Ring", "10 à 500 ms (défaut 30 ms)", "Temps que met la réduction à s'installer."],
+    ["Release", "40 à 500 ms (défaut 200 ms)", "Temps que met la réduction à se relâcher, à 3 kHz. À 40 ms, il est le même partout."],
+    ["Oreille", "0 à 100 % (défaut 50 %)", "Abaisse le seuil autour de 3 kHz (environ 2 dB à 50 %, 4 dB à 100 % en étroit) et le relève vers 8 kHz."],
     ["Profondeur", "0 à 24 dB (défaut 9 dB)", "Réduction maximale. Au-delà de 12 dB, l'échelle de l'écran passe à 24 dB."],
     ["Ce qui dépasse", "Couper (défaut), Diffuser", "Baissé, ou réinjecté avec une phase aléatoire."],
     ["Delta", "Marche / arrêt", "N'écoute que ce qui est retiré."],
@@ -185,7 +196,9 @@ P("9. Questions fréquentes", h1)
 P("<b>Unring ne fait rien.</b> Vérifiez que la plage couvre la zone gênante, puis montez Sensibilité. Si rien ne dépasse, "
   "ne rien faire est le comportement voulu.")
 P("<b>Le son devient terne.</b> Baissez Sensibilité ou Profondeur, ou resserrez la plage.")
-P("<b>Les attaques perdent du mordant.</b> Allongez Ring.")
+P("<b>Les attaques perdent du mordant.</b> Allongez Ring, ou raccourcissez Release.")
+P("<b>Ça pompe.</b> Allongez Release, ou baissez Profondeur.")
+P("<b>Un projet fait avec une version 2.1 ou plus ancienne ?</b> Il s'ouvre avec Release à 40 ms et Oreille à 0 % : le moteur se comporte comme en 2.1.")
 P("<b>Où sont passés les détecteurs Ring, De-ess et Tame ?</b> Ils sont remplacés depuis la version 2.0 par une seule détection, "
   "en étroit ou en large. Un ancien projet s'ouvre avec les nouveaux réglages par défaut pour le mode et la sensibilité : réécoutez-le.")
 P("<b>Pourquoi tant de latence ?</b> Une analyse spectrale fine des résonances a besoin de fenêtres longues. Le DAW la compense ; "

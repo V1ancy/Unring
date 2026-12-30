@@ -255,6 +255,54 @@ int main()
         check (std::abs (red) < 0.3, "silence gate: quiet 5 kHz tone untouched (dB)", red);
     }
 
+    // 13. repeated notes: with the release the reduction holds from one note to the next instead of pumping
+    {
+        auto x = base; auto a = sine (n, 3500.0, 0.2f);
+        const size_t period = (size_t) (0.25 * SR);
+        for (size_t i = 0; i < n; ++i) x[i] += a[i] * (float) std::exp (-(double) (i % period) / (0.035 * SR));
+        double swing[2]; int k = 0;
+        for (double ms : { 40.0, 200.0 })
+        {
+            ur::Engine e; ur::Engine::Params p; p.releaseMs = ms; p.ear = 0; e.setParams (p); e.prepare (SR); e.setParams (p);
+            auto l = x, r = x; double lo = 99, hi = 0;
+            const int bin = (int) std::lround (3500.0 / (SR / 2048));
+            for (size_t i = 0; i + 512 <= n; i += 512)
+            {
+                e.process (l.data() + i, r.data() + i, 512);
+                if (i > n / 2) { const double g = -e.gainDbAt (bin); lo = std::min (lo, g); hi = std::max (hi, g); }
+            }
+            swing[k++] = hi - lo;
+        }
+        check (swing[0] > 1.5 * swing[1], "release 200 ms: swing between notes (dB); at 40 ms:", swing[1]);
+        std::printf ("      40 ms: %.2f\n", swing[0]);
+    }
+    // 14. ear: a small 3.3 kHz peak is caught although a bigger one stands at 9 kHz, which ear 0 prefers
+    {
+        auto x = base; auto a = sine (n, 3300.0, 0.0045f), b = sine (n, 9000.0, 0.012f);
+        for (size_t i = 0; i < n; ++i) x[i] += a[i] + b[i];
+        double red[3]; int k = 0;
+        for (double ear : { 0.0, 50.0, 100.0 })
+        {
+            ur::Engine::Params p; p.ear = ear; auto o = runEngine (mono (x), p);
+            red[k++] = bandDb (x, 3270, 3330, n - lat, 65536) - bandDb (o.l, 3270, 3330, n, 65536);
+        }
+        std::printf ("      ear 0 / 50 / 100: %.2f %.2f %.2f\n", red[0], red[1], red[2]);
+        check (red[1] > red[0] + 1.0 && red[2] > red[1], "ear 50 %: small 3.3 kHz peak reduced (dB)", red[1]);
+    }
+    // 15. ear 100 %: noise and held notes still pass
+    {
+        ur::Engine::Params p; p.ear = 100;
+        auto o = runEngine (mono (base), p);
+        const double d = bandDb (base, 2500, 5000, n - lat, 65536) - bandDb (o.l, 2500, 5000, n, 65536);
+        check (d < 0.6, "ear 100 %: noise left alone (dB removed)", d);
+        std::vector<float> h1 (n, 0.0f);
+        for (int h = 1; 220.0 * h < 18000.0; ++h)
+            for (size_t i = 0; i < n; ++i) h1[i] += 0.08f / (float) std::sqrt ((double) h) * (float) std::sin (2.0 * ur::kPi * 220.0 * h * i / SR + h * h);
+        auto q = runEngine (mono (h1), p);
+        const double e = bandDb (h1, 2500, 5000, n - lat) - bandDb (q.l, 2500, 5000, n);
+        check (e < 1.0, "ear 100 %: harmonics of a held note kept (dB removed)", e);
+    }
+
     std::printf (failures ? "\n%d test(s) failed\n" : "\nall tests passed\n", failures);
     return failures ? 1 : 0;
 }

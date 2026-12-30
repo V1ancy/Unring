@@ -5,7 +5,8 @@ Suppresseur de résonances pour le mixage et le mastering : il baisse une fréqu
 - **Étroit** : résonances fines (sifflement, ring, note qui perce). Une fréquence n'est baissée que si elle dépasse à la fois de la moyenne autour
   d'elle et des pics voisins : les harmoniques d'une note seule restent en place. Seules les fréquences qui ressortent le plus sont traitées, trois au maximum.
 - **Large** : une seule cloche dynamique, posée sur la bosse du timbre qui ressort le plus (dureté, nasal, caisse).
-- **Sensibilité** : à partir de quand une fréquence est jugée gênante. **Ring** : temps laissé à l'attaque. **Profondeur** : réduction maximale.
+- **Sensibilité** : à partir de quand une fréquence est jugée gênante. **Ring** : temps laissé à l'attaque.
+  **Release** : temps de relâchement, plus long dans le grave, plus court dans l'aigu. **Oreille** : juge plus sévèrement la zone où l'oreille est la plus sensible (2,5 à 4 kHz). **Profondeur** : réduction maximale.
 - **Couper / diffuser** : l'excès est baissé, ou réinjecté avec une phase aléatoire.
 
 La réduction descend du haut du spectre avec son échelle en dB ; un panneau donne la valeur à l'instant, sa fréquence et le maximum.

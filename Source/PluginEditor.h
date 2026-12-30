@@ -66,8 +66,10 @@ private:
     juce::ToggleButton tipsBtn, deltaBtn;
     juce::Slider sensKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox },
                  ringKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox },
+                 earKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox },
+                 releaseKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox },
                  depthKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
-    std::unique_ptr<SliderAtt> sensAtt, ringAtt, depthAtt;
+    std::unique_ptr<SliderAtt> sensAtt, earAtt, ringAtt, releaseAtt, depthAtt;
     std::unique_ptr<ButtonAtt> tipsAtt, deltaAtt, bypassAtt;
     std::unique_ptr<juce::TooltipWindow> tooltipWindow;
     SpectrumView spectrum;

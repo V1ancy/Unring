@@ -69,6 +69,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout UnringProcessor::createLayou
                   .withValueFromStringFunction ([] (const String& t) { return parseNum (t); });
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "sens", 2 }, u8 ("Sensibilit\xc3\xa9"), NormalisableRange<float> (0.0f, 100.0f, 1.0f), 50.0f, pc));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "ring", 1 }, "Ring", logRange (10.0f, 500.0f), 30.0f, ms));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "release", 3 }, "Release", logRange (40.0f, 500.0f), 200.0f, ms));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "ear", 3 }, "Oreille", NormalisableRange<float> (0.0f, 100.0f, 1.0f), 50.0f, pc));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "depth", 1 }, "Depth", NormalisableRange<float> (0.0f, 24.0f, 0.5f), 9.0f, db));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "excess", 2 }, u8 ("Exc\xc3\xa8s"), StringArray { "Couper", "Diffuser" }, 0));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "delta", 1 }, "Delta", false));
@@ -86,6 +88,8 @@ void UnringProcessor::updateEngineParams()
     p.hi = v ("hi");
     p.sens = v ("sens");
     p.ringMs = v ("ring");
+    p.releaseMs = v ("release");
+    p.ear = v ("ear");
     p.depthDb = v ("depth");
     p.diffuse = v ("excess") > 0.5 ? 1.0 : 0.0;
     p.wide = v ("width") > 0.5;
@@ -131,6 +135,15 @@ void UnringProcessor::setStateInformation (const void* data, int size)
         {
             auto state = juce::ValueTree::fromXml (*xml);
             uiScale = juce::jlimit (0.6f, 1.6f, (float) (double) state.getProperty ("editorScale", 1.0));
+            // projects saved before 2.2 keep their sound: fixed 40 ms release, every frequency judged alike
+            for (auto [id, value] : { std::pair<const char*, float> { "release", 40.0f }, { "ear", 0.0f } })
+                if (! state.getChildWithProperty ("id", id).isValid())
+                {
+                    juce::ValueTree old ("PARAM");
+                    old.setProperty ("id", id, nullptr);
+                    old.setProperty ("value", value, nullptr);
+                    state.appendChild (old, nullptr);
+                }
             apvts.replaceState (state);
         }
 }

@@ -15,6 +15,9 @@
 // A chosen spot gets a rounded cut, as deep as it exceeds the margin at that moment, installed gradually over the
 // Ring time: an attack passes, what rings on is held back. Empty bins are left out
 // of the comparison, and nothing is reduced below -60 dBFS RMS (silence gate).
+// Release: time the reduction takes to let go, given at 3 kHz; longer below, shorter above. At 40 ms it is the same everywhere (2.1).
+// Ear: the margin and the ranking follow the sensitivity of hearing (ISO 226, 70 phon): a small peak around 3 kHz counts
+// as much as a larger one at 8 kHz, and is remembered faster. At 0 every frequency is judged alike (2.1).
 // Every reduction is capped at Depth. Cut <-> Diffuse: removed energy is either
 // dropped or re-injected with a random phase.
 #pragma once
@@ -93,6 +96,7 @@ public:
         int channels = stereo;
         bool wide = false;
         double sens = 50, ringMs = 30, depthDb = 9, diffuse = 0;   // sens in %
+        double releaseMs = 200, ear = 50;                           // ear in %
         bool delta = false, bypass = false;
     };
 
@@ -157,12 +161,14 @@ public:
         pos = 0;
         hopCount = 0;
         bypassMix = p.bypass ? 1.0f : 0.0f;
-        rangeLo = rangeHi = -1;
+        rangeLo = rangeHi = relDone = earDone = -1;
+        for (auto* v : { &bias, &rankW, &scoreUp, &relC }) v->assign ((size_t) half + 1, 0.0f);
         updateDerived();
     }
 
     int latency() const { return N; }
     int fftSize() const { return N; }
+    double gainDbAt (int bin, int c = 0) const { return 20.0 * std::log10 (std::max (gain[c][(size_t) bin], 1e-5f)); }   // tests
 
     void setParams (const Params& np)
     {
@@ -208,16 +214,39 @@ private:
         if (N == 0) return;
         const double hopSec = hop / sr;
         avgC = (float) std::exp (-hopSec / 0.030);
+        const double rel = std::clamp (p.releaseMs, 40.0, 500.0);
         fallC = (float) std::exp (-hopSec / 0.008);
         ringC = (float) (1.0 - std::exp (-hopSec / (std::max (p.ringMs, 1.0) / 1000.0)));
         scoreC = (float) (1.0 - std::exp (-hopSec / (p.wide ? 1.5 : 0.7)));
-        releaseC = (float) (1.0 - std::exp (-hopSec / 0.040));
         riskC = (float) std::exp (-hopSec / 3.0);
         // 60 % -> 2.4 dB above the surroundings for a resonance, 1.5 dB for a broad bump (which stands out less)
         margin = p.wide ? 6.0 - 0.075 * std::clamp (p.sens, 0.0, 100.0) : 12.0 - 0.16 * std::clamp (p.sens, 0.0, 100.0);
         knee = p.wide ? 1.0 : 3.0;
         depth = (float) std::clamp (p.depthDb, 0.0, 24.0);
         diffuse = (float) std::clamp (p.diffuse, 0.0, 1.0);
+
+        if (std::abs (rel - relDone) > 1e-9)
+        {
+            relDone = rel;
+            const double slope = 0.5 * std::clamp ((rel - 40.0) / 60.0, 0.0, 1.0);
+            for (int k = 0; k <= half; ++k)
+            {
+                const double ms = std::max (40.0, rel * std::clamp (std::pow (3000.0 / std::max (k * binHz, 1.0), slope), 0.5, 2.0));
+                relC[(size_t) k] = (float) (1.0 - std::exp (-hopSec / (ms / 1000.0)));
+            }
+        }
+        const double ear = std::clamp (p.ear, 0.0, 100.0) * (p.wide ? 0.005 : 0.01);      // wide works with half the margins
+        if (std::abs (ear - earDone) > 1e-9 || std::abs (scoreC - scoreDone) > 1e-9f)
+        {
+            earDone = ear; scoreDone = scoreC;
+            for (int k = 0; k <= half; ++k)
+            {
+                const double b = ear * earDb (std::max (k * binHz, 1.0));
+                bias[(size_t) k] = (float) b;
+                rankW[(size_t) k] = (float) std::pow (2.0, b / 3.0);
+                scoreUp[(size_t) k] = (float) (1.0 - std::pow (1.0 - (double) scoreC, std::pow (2.0, std::max (b, 0.0) / 4.0)));
+            }
+        }
 
         const double lo = std::clamp (std::min (p.lo, p.hi * 0.9), 20.0, 20000.0);
         const double hi = std::clamp (std::max (p.hi, lo * 1.1), 20.0, 20000.0);
@@ -232,6 +261,23 @@ private:
                 wRange[(size_t) k] = (float) (a * b);
             }
         }
+    }
+
+    // how much more (or less) a peak is heard at f than at 1 kHz, dB: 70 phon contour of ISO 226:2003, raised by 1 dB, kept within -3 / +4.2
+    static double earDb (double f)
+    {
+        static constexpr double hz[] { 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000 };
+        static constexpr double db[] { -2.6, -1.5, -0.5, 0.2, 0.0, -2.3, -3.5, -0.3, 2.4, 3.2, 2.0, -1.3, -6.6, -11.5 };
+        constexpr int last = 13;
+        double v = db[0];
+        if (f >= hz[last]) v = db[last];
+        else if (f > hz[0])
+        {
+            int i = 0;
+            while (f > hz[i + 1]) ++i;
+            v = db[i] + (db[i + 1] - db[i]) * std::log (f / hz[i]) / std::log (hz[i + 1] / hz[i]);
+        }
+        return std::max (-3.0, v + 1.0);
     }
 
     void analyze (int c)
@@ -353,13 +399,13 @@ private:
         if (gateOpen)
             for (int k = 0; k <= half; ++k)
             {
-                const float hit = wRange[(size_t) k] > 0.5f ? (float) std::clamp (excess[(size_t) k] - margin, 0.0, 12.0) : 0.0f;
-                sc[(size_t) k] += (hit - sc[(size_t) k]) * scoreC;
+                const float hit = wRange[(size_t) k] > 0.5f ? (float) std::clamp (excess[(size_t) k] - margin + bias[(size_t) k], 0.0, 12.0) : 0.0f;
+                sc[(size_t) k] += (hit - sc[(size_t) k]) * (hit > sc[(size_t) k] ? scoreUp[(size_t) k] : scoreC);
             }
         // the spots already being worked on are favoured a little, so that the choice does not flicker
         auto worth = [&] (int k)
         {
-            float v = sc[(size_t) k];
+            const float v = sc[(size_t) k] * rankW[(size_t) k];
             for (int i = 0; i < maxTargets; ++i)
                 if (t[i] > 0 && std::abs (std::log2 ((double) k / t[i])) < 0.06) return v * 1.35f;
             return v;
@@ -394,7 +440,7 @@ private:
             double ex = -100.0;
             const int r = std::max (1, (int) std::lround (t * (std::pow (2.0, near) - 1.0)));
             for (int k = std::max (1, t - r); k <= std::min (half, t + r); ++k) ex = std::max (ex, (double) excess[(size_t) k]);
-            const double over = ex - margin;                                          // soft knee
+            const double over = ex - margin + bias[(size_t) t];                                          // soft knee
             const double red = (p.wide ? 0.65 : 0.8) * (over > knee ? over : over > -knee ? (over + knee) * (over + knee) / (4.0 * knee) : 0.0);
             const double sure = std::clamp ((score[c][(size_t) t] - 0.25) / 0.75, 0.0, 1.0);
             const double d = std::min ((double) depth, red) * sure;
@@ -412,7 +458,7 @@ private:
         {
             const float target = -cut[(size_t) k] * wRange[(size_t) k];
             const float now = 20.0f * std::log10 (std::max (g[(size_t) k], 1e-5f));
-            g[(size_t) k] = std::pow (10.0f, (now + (target - now) * (target < now ? ringC : releaseC)) / 20.0f);
+            g[(size_t) k] = std::pow (10.0f, (now + (target - now) * (target < now ? ringC : relC[(size_t) k])) / 20.0f);
         }
     }
 
@@ -536,16 +582,16 @@ private:
     const double innerRatio = std::pow (2.0, 0.02), wideRatio = std::pow (2.0, 1.0 / 6.0), wideOuterRatio = std::pow (2.0, 1.2), outerRatio = std::pow (2.0, 0.8), sideRatio = std::pow (2.0, 0.5);
 
     Params p;
-    double sr = 48000, binHz = 23.4, rangeLo = -1, rangeHi = -1, margin = 4, knee = 3;
+    double sr = 48000, binHz = 23.4, rangeLo = -1, rangeHi = -1, relDone = -1, earDone = -1, margin = 4, knee = 3;
     int N = 0, hop = 0, half = 0, pos = 0, hopCount = 0;
-    float scale = 1, magRef = 1, avgC = 0.7f, fallC = 0.3f, ringC = 0.2f, releaseC = 0.2f, scoreC = 0.02f, riskC = 0.99f, depth = 9, diffuse = 0, grHold = 0;
+    float scale = 1, magRef = 1, avgC = 0.7f, fallC = 0.3f, ringC = 0.2f, scoreC = 0.02f, scoreDone = -1, riskC = 0.99f, depth = 9, diffuse = 0, grHold = 0;
     float bypassMix = 0;
     uint32_t rng = 0x1234567u;
 
     FFT fft;
     std::vector<float> win, in[2], out[2], dry[2], mag[2], slow[2], gain[2], score[2];
     std::vector<cpx> spec[2];
-    std::vector<float> det, excess, cut, wRange, risk, smMag, smGR;
+    std::vector<float> det, excess, cut, wRange, risk, smMag, smGR, bias, rankW, scoreUp, relC;
     std::vector<double> cs, ci;
     std::vector<int> cc, lg;
     std::vector<float> lvl;
