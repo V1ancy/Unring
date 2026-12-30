@@ -87,8 +87,8 @@ P("Le plugin n'est pas notarié par Apple. Si macOS le bloque, ouvrez le Termina
   "<font name='Body' size='9'>xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/Unring.vst3</font><br/>"
   "<font name='Body' size='9'>xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/Components/Unring.component</font>", note)
 P("Unring fonctionne en stéréo, à toutes les fréquences d'échantillonnage courantes. Il apparaît sous le nom <b>Unring</b>, "
-  "fabricant <b>Dietcoke audio</b>. Sa latence (environ 43 ms à 48 kHz) est compensée par le DAW : utilisez-le au mixage "
-  "et au mastering, pas pour jouer en direct.")
+  "fabricant <b>Dietcoke audio</b>. Le moteur direct n'ajoute aucune latence ; le moteur spectral "
+  "en ajoute environ 43 ms à 48 kHz, compensées par le DAW.")
 
 # ------------------------------------------------------------------ 3
 P("3. Prise en main en une minute", h1)
@@ -127,10 +127,16 @@ P("Release : le relâchement", h2)
 P("Quand la résonance faiblit, la réduction se relâche pendant la durée <b>Release</b>, donnée à 3 kHz : plus longue en dessous, "
   "plus courte au-dessus. À 200 ms, elle tient d'une note à l'autre au lieu de pomper. Plus longue, elle retient aussi un peu plus "
   "l'attaque suivante à cette fréquence.")
-P("Oreille : juger comme on entend", h2)
-P("L'oreille est la plus sensible entre 2,5 et 4 kHz : une petite bosse y siffle alors qu'elle paraît anodine à l'écran. <b>Oreille</b> "
-  "suit la courbe d'isosonie standard (ISO 226) : dans cette zone, le seuil baisse, la fréquence est retenue plus vite et passe avant une bosse "
-  "plus haute mais moins gênante vers 8 kHz. À 0 %, toutes les fréquences sont jugées pareil.")
+P("Juger comme on entend", h2)
+P("L'oreille est la plus sensible entre 2,5 et 4 kHz : une petite bosse y siffle alors qu'elle paraît anodine à l'écran. Unring en tient "
+  "compte tout seul, d'après la courbe d'isosonie standard (ISO 226) : dans cette zone, le seuil est plus bas d'environ 2 dB en étroit, et la fréquence passe "
+  "avant une bosse un peu plus haute mais moins gênante vers 8 kHz.")
+P("Un seuil qui s'adapte au son", h2)
+P("En étroit, Unring mesure en continu à quel point le son est accidenté. Sur une guitare saturée ou un métal plein de résonances, le seuil monte, "
+  "jusqu'à 3 dB : ces résonances font partie du timbre, et seul ce qui en sort est traité. Sur un son lisse, il descend un peu.")
+P("Direct ou spectral", h2)
+P("<b>Direct</b> pose des cloches d'égaliseur dynamiques : aucune latence, attaques intactes. Il réagit environ 20 ms après le son, et tient donc moins bien "
+  "les sifflements très courts. <b>Spectral</b> agit au bon moment, au prix de la latence. Diffuser l'utilise toujours.")
 P("Couper ou diffuser", h2)
 P("<b>Couper</b> baisse ce qui dépasse. <b>Diffuser</b> le réinjecte avec une phase aléatoire : la résonance perd sa netteté, "
   "mais l'énergie reste. En mastering, préférez Couper.")
@@ -149,9 +155,9 @@ table([
     ["Sensibilité", "0 à 100 % (défaut 50 %)", "À partir de quand une fréquence est jugée gênante. En étroit : elle doit dépasser d'environ 12 dB à 0 %, 4 dB à 50 %."],
     ["Ring", "10 à 500 ms (défaut 30 ms)", "Temps que met la réduction à s'installer."],
     ["Release", "40 à 500 ms (défaut 200 ms)", "Temps que met la réduction à se relâcher, à 3 kHz. À 40 ms, il est le même partout."],
-    ["Oreille", "0 à 100 % (défaut 50 %)", "Abaisse le seuil autour de 3 kHz (environ 2 dB à 50 %, 4 dB à 100 % en étroit) et le relève vers 8 kHz."],
     ["Profondeur", "0 à 24 dB (défaut 9 dB)", "Réduction maximale. Au-delà de 12 dB, l'échelle de l'écran passe à 24 dB."],
     ["Ce qui dépasse", "Couper (défaut), Diffuser", "Baissé, ou réinjecté avec une phase aléatoire."],
+    ["Moteur", "Direct (défaut), Spectral", "Sans latence, ou plus précis sur les sons très courts."],
     ["Delta", "Marche / arrêt", "N'écoute que ce qui est retiré."],
     ["Bypass", "Marche / arrêt", "Signal d'origine, latence compensée et sans clic."],
     ["Tips", "Marche / arrêt", "Affiche les info-bulles au survol des réglages."],
@@ -173,7 +179,7 @@ table([
     ["Sifflement ou synthé qui perce", "Étroit, double-clic sur la bande rouge, Profondeur 9 dB", "Réglages par défaut."],
     ["Ring de caisse claire", "Étroit, plage autour du ring, Ring 60 ms", "Le claquement passe, la note est raccourcie."],
     ["Voix nasale", "Large, plage 500 Hz à 2 kHz, Profondeur 4 à 6 dB", "Le timbre reste, la bosse baisse."],
-    ["Sibilantes", "Large, plage 4,5 à 10 kHz, Ring 10 ms", "Pour un vrai travail de de-esser, utilisez Tame en Cloche."],
+    ["Sibilantes", "Large, Spectral, plage 4,5 à 10 kHz, Ring 10 ms", "Pour un vrai travail de de-esser, utilisez Tame en Cloche."],
     ["Côtés trop sifflants", "Étroit, Canaux Side", "Le centre reste intact. Utile avant une gravure vinyle."],
 ], [40 * mm, 70 * mm, 60 * mm])
 
@@ -184,8 +190,8 @@ table([
     ["Élément", "Valeur"],
     ["Formats", "VST3 (Windows, macOS universel), AU (macOS universel)"],
     ["Canaux", "Stéréo (Stéréo liée, Mid, Side, M+S), traitement en mid/side"],
-    ["Moteur", "Analyse et resynthèse spectrales (STFT), fenêtres de Hann, recouvrement ×4"],
-    ["Latence", "2048 échantillons (4096 au-delà de 64 kHz), soit environ 43 ms à 48 kHz, compensée par le DAW"],
+    ["Moteur", "Analyse spectrale (STFT, fenêtres de Hann, recouvrement ×4). Réduction par cloches dynamiques à phase minimale (direct) ou par resynthèse (spectral)"],
+    ["Latence", "Direct : aucune. Spectral : 2048 échantillons (4096 au-delà de 64 kHz), soit environ 43 ms à 48 kHz, compensée par le DAW"],
     ["Seuil de silence", "Aucune réduction sous −60 dBFS RMS (le son reste retardé)"],
     ["Réduction", "Toujours plafonnée à Profondeur (0 à 24 dB)"],
     ["Validation", "Testé à chaque compilation : tests du moteur, pluginval (Windows et macOS) et validation Audio Unit d'Apple"],
@@ -198,11 +204,10 @@ P("<b>Unring ne fait rien.</b> Vérifiez que la plage couvre la zone gênante, p
 P("<b>Le son devient terne.</b> Baissez Sensibilité ou Profondeur, ou resserrez la plage.")
 P("<b>Les attaques perdent du mordant.</b> Allongez Ring, ou raccourcissez Release.")
 P("<b>Ça pompe.</b> Allongez Release, ou baissez Profondeur.")
-P("<b>Un projet fait avec une version 2.1 ou plus ancienne ?</b> Il s'ouvre avec Release à 40 ms et Oreille à 0 % : le moteur se comporte comme en 2.1.")
+P("<b>Un projet fait avec une version 2.1 ou plus ancienne ?</b> Il s'ouvre avec le moteur spectral, Release à 40 ms et l'ancienne détection : le son ne change pas. Pour la nouvelle, chargez une nouvelle instance.")
 P("<b>Où sont passés les détecteurs Ring, De-ess et Tame ?</b> Ils sont remplacés depuis la version 2.0 par une seule détection, "
   "en étroit ou en large. Un ancien projet s'ouvre avec les nouveaux réglages par défaut pour le mode et la sensibilité : réécoutez-le.")
-P("<b>Pourquoi tant de latence ?</b> Une analyse spectrale fine des résonances a besoin de fenêtres longues. Le DAW la compense ; "
-  "pour jouer en direct, désactivez Unring.")
+P("<b>Un sifflement très court passe encore.</b> Passez en Spectral, ou baissez Ring.")
 S.append(Spacer(1, 16))
 P("Unring " + VERSION + " — Dietcoke audio, Bruxelles.", small)
 

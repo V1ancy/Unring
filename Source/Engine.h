@@ -1,6 +1,6 @@
 // Unring - spectral engine (no JUCE dependency, testable on its own).
 //
-// STFT, Hann analysis + synthesis, overlap 4, latency = N samples.
+// STFT, Hann analysis, overlap 4 (and synthesis in spectral mode: latency = N samples; none in direct mode).
 // Processing is done in the mid/side domain (stereo-linked mode applies the
 // same gain to M and S, which is the same as the same gain on L and R).
 //
@@ -18,6 +18,10 @@
 // Release: time the reduction takes to let go, given at 3 kHz; longer below, shorter above. At 40 ms it is the same everywhere (2.1).
 // Ear: the margin and the ranking follow the sensitivity of hearing (ISO 226, 70 phon): a small peak around 3 kHz counts
 // as much as a larger one at 8 kHz, and is remembered faster. At 0 every frequency is judged alike (2.1).
+// Adaptive margin (narrow): in every third of an octave the peak that stands out most is noted; the upper quartile of those
+// tells how rugged the sound is. A sound full of resonances raises the margin, so only what is unusual for it is treated.
+// Two ways to apply the reduction. Direct: one minimum-phase dynamic bell per chosen spot, no latency, nothing is resynthesised.
+// Spectral: gain on the STFT bins (N samples of latency), needed by Diffuse.
 // Every reduction is capped at Depth. Cut <-> Diffuse: removed energy is either
 // dropped or re-injected with a random phase.
 #pragma once
@@ -97,6 +101,7 @@ public:
         bool wide = false;
         double sens = 50, ringMs = 30, depthDb = 9, diffuse = 0;   // sens in %
         double releaseMs = 200, ear = 50;                           // ear in %
+        bool adaptive = true, direct = true;
         bool delta = false, bypass = false;
     };
 
@@ -158,6 +163,8 @@ public:
         displayBinHz.store ((float) binHz);
 
         grNowDb = 0; grMaxDb = 0; grHold = 0;
+        for (auto& ch : voices) for (auto& v : ch) v = Voice();
+        directNow = wantsDirect(); swap = 1.0f; adapt = 0;
         pos = 0;
         hopCount = 0;
         bypassMix = p.bypass ? 1.0f : 0.0f;
@@ -166,12 +173,14 @@ public:
         updateDerived();
     }
 
-    int latency() const { return N; }
+    static bool isDirect (const Params& q) { return q.direct && q.diffuse <= 0.0; }
+    int latency() const { return isDirect (p) ? 0 : N; }
     int fftSize() const { return N; }
     double gainDbAt (int bin, int c = 0) const { return 20.0 * std::log10 (std::max (gain[c][(size_t) bin], 1e-5f)); }   // tests
 
     void setParams (const Params& np)
     {
+        if (np.channels != p.channels) for (auto& ch : voices) for (auto& v : ch) v = Voice();
         p = np;
         updateDerived();
     }
@@ -191,13 +200,39 @@ public:
             dry[0][(size_t) pos] = l;
             dry[1][(size_t) pos] = r;
 
-            const float target = p.bypass ? 1.0f : 0.0f;
-            if (bypassMix < target) bypassMix = std::min (target, bypassMix + bypassStep);
-            else if (bypassMix > target) bypassMix = std::max (target, bypassMix - bypassStep);
-
-            const float wl = om + os, wr = om - os;
-            L[i] = wl + (dl - wl) * bypassMix;
-            R[i] = wr + (dr - wr) * bypassMix;
+            if (directNow)
+            {
+                float m = in[0][(size_t) pos], s = in[1][(size_t) pos];
+                const float m0 = m, s0 = s;
+                if ((directTick++ & 15) == 0) glide();
+                const bool linked = p.channels == stereo;
+                if (linked || p.channels != side) for (auto& v : voices[0]) if (v.on) m = v.run (m, 0);
+                if (linked) { for (auto& v : voices[0]) if (v.on) s = v.run (s, 1); }
+                else if (p.channels != mid) for (auto& v : voices[1]) if (v.on) s = v.run (s, 0);
+                if (p.delta) { m = m0 - m; s = s0 - s; }
+                L[i] = (m + s); R[i] = (m - s);
+                fadeTo (L[i], R[i], l, r, bypassStep);
+            }
+            else
+            {
+                const float wl = om + os, wr = om - os;
+                L[i] = wl; R[i] = wr;
+                fadeTo (L[i], R[i], dl, dr, bypassStep);
+            }
+            // changing engine: 5 ms out, 5 ms in
+            if (directNow != wantsDirect())
+            {
+                swap = std::max (0.0f, swap - 4.0f * bypassStep);
+                if (swap <= 0.0f)
+                {
+                    directNow = wantsDirect();
+                    for (auto& ch : voices) for (auto& v : ch) v = Voice();
+                    for (auto& o : out) std::fill (o.begin(), o.end(), 0.0f);
+                    for (auto& g : gain) std::fill (g.begin(), g.end(), 1.0f);
+                }
+            }
+            else if (swap < 1.0f) swap = std::min (1.0f, swap + 4.0f * bypassStep);
+            L[i] *= swap; R[i] *= swap;
 
             if (++pos >= N) pos = 0;
             if (++hopCount >= hop)
@@ -209,6 +244,126 @@ public:
     }
 
 private:
+    // ---- direct mode: dynamic bells (state-variable filters, stable while they move)
+    struct Voice
+    {
+        bool on = false;
+        double f = 0, fGoal = 0, q = 10;
+        float db = 0, dbGoal = 0;                       // db glides towards dbGoal at the pace of Ring / Release
+        float a1 = 0, a2 = 0, a3 = 0, m1 = 0, z1[2] {}, z2[2] {};
+        float run (float x, int c)
+        {
+            const float v3 = x - z2[c], v1 = a1 * z1[c] + a2 * v3, v2 = z2[c] + a2 * z1[c] + a3 * v3;
+            z1[c] = 2.0f * v1 - z1[c]; z2[c] = 2.0f * v2 - z2[c];
+            return x + m1 * v1;
+        }
+    };
+
+    bool wantsDirect() const { return isDirect (p); }
+
+    void fadeTo (float& l, float& r, float dl, float dr, float step)
+    {
+        const float target = p.bypass ? 1.0f : 0.0f;
+        if (bypassMix < target) bypassMix = std::min (target, bypassMix + step);
+        else if (bypassMix > target) bypassMix = std::max (target, bypassMix - step);
+        l += (dl - l) * bypassMix;
+        r += (dr - r) * bypassMix;
+    }
+
+    // every 16 samples: gains and frequencies move, coefficients follow
+    void glide()
+    {
+        for (auto& ch : voices)
+            for (auto& v : ch)
+            {
+                if (! v.on) continue;
+                const double rel = std::max (40.0, relDone * std::clamp (std::pow (3000.0 / v.f, relSlope), 0.5, 2.0));
+                const double ms = v.dbGoal < v.db ? std::max (p.ringMs, 1.0) : rel;
+                v.db += (v.dbGoal - v.db) * (float) (1.0 - std::exp (-16000.0 / (sr * ms)));
+                if (v.dbGoal >= 0.0f && v.db > -0.01f) { v = Voice(); continue; }
+                v.f *= std::pow (v.fGoal / v.f, 1.0 - std::exp (-16.0 / (sr * 0.020)));
+                const double A = std::pow (10.0, v.db / 40.0), g = std::tan (kPi * std::min (v.f, 0.49 * sr) / sr), k = 1.0 / (v.q * A);
+                const double a1 = 1.0 / (1.0 + g * (g + k));
+                v.a1 = (float) a1; v.a2 = (float) (g * a1); v.a3 = (float) (g * g * a1);
+                v.m1 = (float) (k * (A * A - 1.0));
+            }
+    }
+
+    // gives each chosen spot a bell: the one already there, otherwise a free one
+    void place (int c, const double* depths, const double* widths)
+    {
+        auto& vs = voices[c];
+        const double close = p.wide ? 0.4 : 0.12;
+        bool used[maxVoices] {};
+        for (int i = 0; i < maxTargets; ++i)
+        {
+            const int t = targets[c][i];
+            if (t <= 0 || depths[i] < 0.02) continue;
+            const double f = peakHz (c, t);
+            int best = -1; double d = close;
+            for (int j = 0; j < maxVoices; ++j)
+                if (vs[j].on && ! used[j] && std::abs (std::log2 (f / vs[j].f)) < d) { d = std::abs (std::log2 (f / vs[j].f)); best = j; }
+            if (best < 0) for (int j = 0; j < maxVoices; ++j) if (! vs[j].on) { best = j; break; }
+            if (best < 0) continue;                     // all still letting go: next time
+            auto& v = vs[best];
+            used[best] = true;
+            if (! v.on) { v = Voice(); v.on = true; v.f = f; }
+            v.fGoal = f;
+            const double w0 = 2.0 * kPi * std::min (f, 0.45 * sr) / sr;                    // same width as the spectral cut
+            v.q = std::clamp (1.0 / (2.0 * std::sinh (0.34657 * 2.355 * widths[i] * w0 / std::sin (w0))), 0.5, 20.0);
+            v.dbGoal = (float) (-depths[i] * wRange[(size_t) t]);
+        }
+        for (int j = 0; j < maxVoices; ++j) if (vs[j].on && ! used[j]) vs[j].dbGoal = 0.0f;
+        // what the bells do right now, for the display and the meter
+        auto& g = gain[c];
+        std::fill (g.begin(), g.end(), 1.0f);
+        for (auto& v : vs)
+        {
+            if (! v.on) continue;
+            const double A = std::pow (10.0, v.db / 40.0);
+            for (int k = 1; k <= half; ++k)
+            {
+                const double w = k * binHz / v.f, a = (1.0 - w * w) * (1.0 - w * w), b = w * w / (v.q * v.q);
+                g[(size_t) k] *= (float) std::sqrt ((a + b * A * A) / (a + b / (A * A)));
+            }
+        }
+    }
+
+    // frequency of the peak near bin t, between the bins (a bell this narrow must not sit beside it)
+    double peakHz (int c, int t) const
+    {
+        const auto& sl = slow[c];
+        const int r = std::max (1, (int) std::lround (t * 0.02));
+        int k = t;
+        for (int i = std::max (2, t - r); i <= std::min (half - 2, t + r); ++i) if (sl[(size_t) i] > sl[(size_t) k]) k = i;
+        const double a = std::log (sl[(size_t) k - 1] + 1e-20), b = std::log (sl[(size_t) k] + 1e-20), d = std::log (sl[(size_t) k + 1] + 1e-20);
+        const double den = a - 2.0 * b + d;
+        return (k + (den < -1e-9 ? std::clamp (0.5 * (a - d) / den, -0.5, 0.5) : 0.0)) * binHz;
+    }
+
+    // how rugged the sound is: moves the margin by -1 to +3 dB, over about a second and a half
+    void adaptMargin()
+    {
+        double goal = 0.0;
+        if (p.adaptive && ! p.wide)
+        {
+            if (! gateOpen) return;
+            float top[64]; int n = 0;
+            const double mid = std::sqrt (rangeLo * rangeHi), span = std::max (4.0, std::sqrt (rangeHi / rangeLo));
+            const double hi = std::min ({ 16000.0, 0.45 * sr, mid * span }), lo = std::max (200.0, mid / span), third = std::pow (2.0, 1.0 / 3.0);
+            for (double f = lo; f * third <= hi * 1.001 && n < 64; f *= third)
+            {
+                float m = -100.0f;
+                for (int k = (int) std::ceil (f / binHz); k < f * third / binHz && k < half; ++k) m = std::max (m, excess[(size_t) k]);
+                if (m > -50.0f) top[n++] = m;
+            }
+            if (n < 6) return;
+            std::sort (top, top + n);
+            goal = std::clamp (1.2 * (top[(n * 3) / 4] - 3.2), -1.0, 3.0);
+        }
+        adapt += (goal - adapt) * (1.0 - std::exp (-hop / (sr * 1.5)));
+    }
+
     void updateDerived()
     {
         if (N == 0) return;
@@ -220,7 +375,7 @@ private:
         scoreC = (float) (1.0 - std::exp (-hopSec / (p.wide ? 1.5 : 0.7)));
         riskC = (float) std::exp (-hopSec / 3.0);
         // 60 % -> 2.4 dB above the surroundings for a resonance, 1.5 dB for a broad bump (which stands out less)
-        margin = p.wide ? 6.0 - 0.075 * std::clamp (p.sens, 0.0, 100.0) : 12.0 - 0.16 * std::clamp (p.sens, 0.0, 100.0);
+        baseMargin = p.wide ? 6.0 - 0.075 * std::clamp (p.sens, 0.0, 100.0) : 12.0 - 0.16 * std::clamp (p.sens, 0.0, 100.0);
         knee = p.wide ? 1.0 : 3.0;
         depth = (float) std::clamp (p.depthDb, 0.0, 24.0);
         diffuse = (float) std::clamp (p.diffuse, 0.0, 1.0);
@@ -228,7 +383,7 @@ private:
         if (std::abs (rel - relDone) > 1e-9)
         {
             relDone = rel;
-            const double slope = 0.5 * std::clamp ((rel - 40.0) / 60.0, 0.0, 1.0);
+            const double slope = relSlope = 0.5 * std::clamp ((rel - 40.0) / 60.0, 0.0, 1.0);
             for (int k = 0; k <= half; ++k)
             {
                 const double ms = std::max (40.0, rel * std::clamp (std::pow (3000.0 / std::max (k * binHz, 1.0), slope), 0.5, 2.0));
@@ -429,7 +584,10 @@ private:
     void detect (const std::vector<float>& m, int c)
     {
         measure (m, c);
+        if (c == 0 || p.channels == side) adaptMargin();
+        margin = baseMargin + adapt;
         choose (c);
+        double depths[maxTargets] {}, widths[maxTargets] {};
         std::fill (cut.begin(), cut.end(), 0.0f);
         const double near = p.wide ? 0.12 : 0.03, sigma = p.wide ? 0.28 : 0.055;       // octaves
         for (int i = 0; i < maxTargets; ++i)
@@ -446,6 +604,7 @@ private:
             const double d = std::min ((double) depth, red) * sure;
             if (d < 0.02) continue;
             const double bins = std::max (sigma, 1.2 / (t * 0.6931));                  // never thinner than the analysis
+            depths[i] = d; widths[i] = bins;
             const int from = std::max (1, (int) (t * std::pow (2.0, -3.5 * bins))), to = std::min (half, (int) (t * std::pow (2.0, 3.5 * bins)) + 1);
             for (int k = from; k <= to; ++k)
             {
@@ -453,6 +612,7 @@ private:
                 cut[(size_t) k] = std::max (cut[(size_t) k], (float) (d * std::exp (-0.5 * x * x)));
             }
         }
+        if (directNow) { place (c, depths, widths); return; }
         auto& g = gain[c];
         for (int k = 0; k <= half; ++k)
         {
@@ -515,8 +675,7 @@ private:
             for (int k = 0; k <= half; ++k)
                 det[(size_t) k] = std::sqrt (mag[0][(size_t) k] * mag[0][(size_t) k] + mag[1][(size_t) k] * mag[1][(size_t) k]);
             detect (det, 0);
-            apply (0, gain[0]);
-            apply (1, gain[0]);
+            if (! directNow) { apply (0, gain[0]); apply (1, gain[0]); }
             procS = false;
             updateRisk (det);
         }
@@ -531,14 +690,13 @@ private:
                     gateOpen = open (meanSq[c]);
                     detect (mag[c], c);
                     if (c == (procM ? 0 : 1)) updateRisk (mag[c]);
-                    apply (c, gain[c]);
+                    if (! directNow) apply (c, gain[c]);
                 }
                 else if (p.delta)
                     std::fill (spec[c].begin(), spec[c].end(), cpx());
             }
         }
-        synth (0);
-        synth (1);
+        if (! directNow) { synth (0); synth (1); }
 
         // deepest reduction among the bins within 40 dB of the loudest one of the range
         {
@@ -582,7 +740,7 @@ private:
     const double innerRatio = std::pow (2.0, 0.02), wideRatio = std::pow (2.0, 1.0 / 6.0), wideOuterRatio = std::pow (2.0, 1.2), outerRatio = std::pow (2.0, 0.8), sideRatio = std::pow (2.0, 0.5);
 
     Params p;
-    double sr = 48000, binHz = 23.4, rangeLo = -1, rangeHi = -1, relDone = -1, earDone = -1, margin = 4, knee = 3;
+    double sr = 48000, binHz = 23.4, rangeLo = -1, rangeHi = -1, relDone = -1, earDone = -1, baseMargin = 4, margin = 4, adapt = 0, relSlope = 0, knee = 3;
     int N = 0, hop = 0, half = 0, pos = 0, hopCount = 0;
     float scale = 1, magRef = 1, avgC = 0.7f, fallC = 0.3f, ringC = 0.2f, scoreC = 0.02f, scoreDone = -1, riskC = 0.99f, depth = 9, diffuse = 0, grHold = 0;
     float bypassMix = 0;
@@ -597,7 +755,11 @@ private:
     std::vector<float> lvl;
     std::vector<std::vector<float>> st;
     double meanSq[2] {};
-    static constexpr int maxTargets = 3;
+    static constexpr int maxTargets = 3, maxVoices = 6;
+    Voice voices[2][maxVoices];
+    bool directNow = true;
+    unsigned directTick = 0;
+    float swap = 1;
     int targets[2][maxTargets] {};
     bool gateOpen = true;
     float contentFloor = 1e-6f;

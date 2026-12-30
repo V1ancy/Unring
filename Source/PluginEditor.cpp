@@ -22,13 +22,16 @@ const char* excessTip[2] = {
     "Couper : ce qui dépasse est baissé.",
     "Diffuser : ce qui dépasse est réinjecté avec une phase aléatoire. La résonance s'émousse sans perte d'énergie."
 };
-const char* sensTip = "Sensibilité : à quel point une fréquence doit dépasser de ses voisines pour être réduite. Monte jusqu'à voir l'indicateur réagir "
+const char* engineName[2] = { "direct", "spectral" };
+const char* engineTip[2] = {
+    "Direct : des cloches d'égaliseur dynamiques, sans latence. Les attaques restent intactes. Réagit environ 20 ms après le son.",
+    "Spectral : 43 ms de latence, compensée par le DAW. Attrape mieux les sifflements très courts. Diffuser l'utilise toujours."
+};
+const char* sensTip = "Sensibilité : à quel point une fréquence doit dépasser de ses voisines pour être réduite. Le seuil s'adapte au son : plus il est accidenté, plus il faut dépasser. Monte jusqu'à voir l'indicateur réagir "
                       "sur la résonance gênante, puis vérifie avec Delta. À 0 %, presque rien n'est touché.";
 const char* ringTip = "Ring : temps que met la réduction à s'installer. Court (10 à 30 ms) : réagit à chaque coup. Long (100 ms et plus) : "
                       "les attaques passent entières, seul ce qui traîne est retenu.";
 
-const char* earTip = "Oreille : tient compte de la sensibilité de l'oreille. Vers 2,5 à 4 kHz, une petite bosse suffit à déclencher la réduction et passe avant "
-                     "une plus grosse située plus haut. À 0 %, toutes les fréquences sont jugées pareil.";
 const char* releaseTip = "Release : temps que met la réduction à se relâcher, donné à 3 kHz ; plus long en dessous, plus court au-dessus. "
                          "Monte si ça pompe d'une note à l'autre, baisse si le son reste terne après la résonance.";
 
@@ -236,6 +239,10 @@ UnringView::UnringView (UnringProcessor& p) : proc (p), spectrum (p)
         excessBtn[i].setTooltip (fr (excessTip[i]));
         excessBtn[i].onClick = [this, i] { setParam ("excess", (float) i); };
         addAndMakeVisible (excessBtn[i]);
+        engineBtn[i].setButtonText (engineName[i]);
+        engineBtn[i].setTooltip (fr (engineTip[i]));
+        engineBtn[i].onClick = [this, i] { setParam ("engine", (float) i); };
+        addAndMakeVisible (engineBtn[i]);
     }
     for (int i = 0; i < 4; ++i)
     {
@@ -257,7 +264,7 @@ UnringView::UnringView (UnringProcessor& p) : proc (p), spectrum (p)
     addAndMakeVisible (tipsBtn);
     tipsAtt = std::make_unique<ButtonAtt> (proc.apvts, "tips", tipsBtn);
 
-    for (auto* k : { &sensKnob, &earKnob, &ringKnob, &releaseKnob, &depthKnob })
+    for (auto* k : { &sensKnob, &ringKnob, &releaseKnob, &depthKnob })
     {
         k->setRotaryParameters (juce::MathConstants<float>::pi * -0.75f, juce::MathConstants<float>::pi * 0.75f, true);
         k->setMouseDragSensitivity (220);
@@ -271,9 +278,6 @@ UnringView::UnringView (UnringProcessor& p) : proc (p), spectrum (p)
     ringKnob.setTooltip (fr (ringTip));
     ringAtt = std::make_unique<SliderAtt> (proc.apvts, "ring", ringKnob);
     ringKnob.setDoubleClickReturnValue (true, 30.0);
-    earKnob.setTooltip (fr (earTip));
-    earAtt = std::make_unique<SliderAtt> (proc.apvts, "ear", earKnob);
-    earKnob.setDoubleClickReturnValue (true, 50.0);
     releaseKnob.setTooltip (fr (releaseTip));
     releaseAtt = std::make_unique<SliderAtt> (proc.apvts, "release", releaseKnob);
     releaseKnob.setDoubleClickReturnValue (true, 200.0);
@@ -330,11 +334,11 @@ void UnringView::resized()
     spectrum.setBounds (20, 100, 720, 246);
 
     ui::placeKnob (sensKnob, 80, 420, 30);
-    ui::placeKnob (earKnob, 192, 420, 30);
-    ui::placeKnob (ringKnob, 304, 420, 30);
-    ui::placeKnob (releaseKnob, 416, 420, 30);
-    ui::placeKnob (depthKnob, 528, 420, 30);
-    excessTrack = ui::placeSegment ({ &excessBtn[0], &excessBtn[1] }, 620, 404);
+    ui::placeKnob (ringKnob, 196, 420, 30);
+    ui::placeKnob (releaseKnob, 312, 420, 30);
+    ui::placeKnob (depthKnob, 428, 420, 30);
+    excessTrack = ui::placeSegment ({ &excessBtn[0], &excessBtn[1] }, 500, 404);
+    engineTrack = ui::placeSegment ({ &engineBtn[0], &engineBtn[1] }, excessTrack.getRight() + 20, 404);
     deltaTrack = ui::placeSegment ({ &deltaBtn }, 900 - ui::pillWidth (deltaBtn), 404);
 }
 
@@ -346,6 +350,8 @@ void UnringView::timerCallback()
     {
         widthBtn[i].setToggleState (i == (int) param ("width"), juce::dontSendNotification);
         excessBtn[i].setToggleState (i == (int) param ("excess"), juce::dontSendNotification);
+        // diffuse needs the spectral engine
+        engineBtn[i].setToggleState (i == (param ("excess") > 0.5f ? 1 : (int) param ("engine")), juce::dontSendNotification);
     }
 
     const bool tips = param ("tips") > 0.5f;
@@ -395,11 +401,11 @@ void UnringView::paint (juce::Graphics& g)
 
     ui::knobCaption (g, sensKnob, fr ("sensibilité"), paramText ("sens"));
     ui::knobCaption (g, ringKnob, "ring", paramText ("ring"));
-    ui::knobCaption (g, earKnob, "oreille", paramText ("ear"));
     ui::knobCaption (g, releaseKnob, "release", paramText ("release"));
     drawMeter (g);
     ui::knobCaption (g, depthKnob, "profondeur", paramText ("depth"));
     ui::segment (g, widthTrack, "mode");
     ui::segment (g, excessTrack, fr ("ce qui dépasse"));
+    ui::segment (g, engineTrack, "moteur");
     ui::segment (g, deltaTrack, fr ("écoute"), false);
 }

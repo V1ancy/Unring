@@ -62,19 +62,18 @@ private:
     UnringProcessor& proc;
     WashLookAndFeel lnf;
 
-    juce::TextButton widthBtn[2], excessBtn[2], chanBtn[4], bypassBtn { "bypass" };
+    juce::TextButton widthBtn[2], excessBtn[2], engineBtn[2], chanBtn[4], bypassBtn { "bypass" };
     juce::ToggleButton tipsBtn, deltaBtn;
     juce::Slider sensKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox },
                  ringKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox },
-                 earKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox },
                  releaseKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox },
                  depthKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
-    std::unique_ptr<SliderAtt> sensAtt, earAtt, ringAtt, releaseAtt, depthAtt;
+    std::unique_ptr<SliderAtt> sensAtt, ringAtt, releaseAtt, depthAtt;
     std::unique_ptr<ButtonAtt> tipsAtt, deltaAtt, bypassAtt;
     std::unique_ptr<juce::TooltipWindow> tooltipWindow;
     SpectrumView spectrum;
 
-    juce::Rectangle<int> widthTrack, excessTrack, chanTrack, deltaTrack, grPanel { 752, 100, 148, 246 };
+    juce::Rectangle<int> widthTrack, excessTrack, engineTrack, chanTrack, deltaTrack, grPanel { 752, 100, 148, 246 };
     float grShown = 0;   // instant reduction: rises at once, falls in ~0.2 s
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UnringView)

@@ -44,17 +44,20 @@ int main (int argc, char** argv)
     juce::File out (argc > 1 ? argv[1] : "/tmp/unring_ui.png"); out.deleteFile();
     juce::FileOutputStream os (out); juce::PNGImageFormat().writeImageToStream (img, os);
     std::printf ("latency %d\n", p->getLatencySamples());
-    // a project saved before 2.2 (no release, no ear) opens with 40 ms and 0 %
+    // a project saved before 2.2 (no release) opens with 40 ms and the former detection
     {
         auto& tree = static_cast<UnringProcessor*> (p.get())->apvts;
         auto old = tree.copyState();
-        for (auto* id : { "release", "ear" }) old.removeChild (old.getChildWithProperty ("id", id), nullptr);
+        for (auto* id : { "release", "engine" }) old.removeChild (old.getChildWithProperty ("id", id), nullptr);
+        old.removeProperty ("detection", nullptr);
         juce::MemoryBlock mb, now; juce::AudioProcessor::copyXmlToBinary (*old.createXml(), mb);
         p->getStateInformation (now);
         p->setStateInformation (mb.getData(), (int) mb.getSize());
-        std::printf ("old project: release %.1f ear %.1f\n", tree.getRawParameterValue ("release")->load(), tree.getRawParameterValue ("ear")->load());
+        p->prepareToPlay (48000, 512);
+        std::printf ("old project: release %.0f engine %d detection %d latency %d\n", tree.getRawParameterValue ("release")->load(), (int) tree.getRawParameterValue ("engine")->load(), (int) static_cast<UnringProcessor*> (p.get())->newDetection.load(), p->getLatencySamples());
         p->setStateInformation (now.getData(), (int) now.getSize());
-        std::printf ("2.2 project: release %.1f ear %.1f\n", tree.getRawParameterValue ("release")->load(), tree.getRawParameterValue ("ear")->load());
+        p->prepareToPlay (48000, 512);
+        std::printf ("2.2 project: release %.0f engine %d detection %d latency %d\n", tree.getRawParameterValue ("release")->load(), (int) tree.getRawParameterValue ("engine")->load(), (int) static_cast<UnringProcessor*> (p.get())->newDetection.load(), p->getLatencySamples());
     }
     ed.reset(); p.reset();
     return 0;

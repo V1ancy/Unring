@@ -3,10 +3,13 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Engine.h"
 
-class UnringProcessor : public juce::AudioProcessor
+class UnringProcessor : public juce::AudioProcessor,
+                        private juce::AudioProcessorValueTreeState::Listener,
+                        private juce::AsyncUpdater
 {
 public:
     UnringProcessor();
+    ~UnringProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -34,6 +37,8 @@ public:
     juce::AudioProcessorParameter* getBypassParameter() const override { return apvts.getParameter ("bypass"); }
 
     float uiScale = 1.0f;
+    // detection of 2.2 (follows the sensitivity of hearing, adaptive margin); projects saved before keep the former one
+    std::atomic<bool> newDetection { true };
 
     juce::AudioProcessorValueTreeState apvts;
     ur::Engine engine;
@@ -42,4 +47,11 @@ private:
     void updateEngineParams();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UnringProcessor)
+
+private:
+    // the latency depends on the engine: 0 in direct mode, one window in spectral mode
+    void parameterChanged (const juce::String&, float) override { triggerAsyncUpdate(); }
+    void handleAsyncUpdate() override;
+    int wantedLatency() const;
+    std::atomic<int> fftSize { 0 };
 };

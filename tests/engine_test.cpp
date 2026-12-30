@@ -8,6 +8,7 @@ namespace
 {
 const double SR = 48000.0;
 int failures = 0;
+bool direct = true;     // every test runs on both engines
 
 void check (bool ok, const char* what, double value)
 {
@@ -19,6 +20,7 @@ struct Stereo { std::vector<float> l, r; };
 
 Stereo runEngine (const Stereo& src, ur::Engine::Params p, int block = 512)
 {
+    p.direct = direct;
     ur::Engine e;
     e.setParams (p);
     e.prepare (SR);
@@ -29,6 +31,9 @@ Stereo runEngine (const Stereo& src, ur::Engine::Params p, int block = 512)
         const int n = (int) std::min ((size_t) block, out.l.size() - i);
         e.process (out.l.data() + i, out.r.data() + i, n);
     }
+    // direct mode has no latency: delayed here, so that both engines are read at the same place
+    if (const size_t late = (size_t) (2048 - e.latency()); late > 0)
+        for (auto* v : { &out.l, &out.r }) { v->insert (v->begin(), late, 0.0f); v->resize (src.l.size()); }
     return out;
 }
 
@@ -77,8 +82,9 @@ double maxErr (const std::vector<float>& a, const std::vector<float>& ref, int d
 }
 } // namespace
 
-int main()
+void suite()
 {
+    std::printf ("---- %s\n", direct ? "direct" : "spectral");
     const size_t n = (size_t) (SR * 3.0);
     const int lat = 2048;
     auto base = noise (n, 0.05f, 1);
@@ -124,7 +130,9 @@ int main()
             auto o = runEngine (mono (x), p);
             red[k++] = bandDb (x, 4950, 5050, n - lat, 32768) - bandDb (o.l, 4950, 5050, n, 32768);
         }
-        check (red[1] < 2.5 && red[0] > red[1] + 4.0, "ring 300 ms: 25 ms bursts mostly kept (dB), cut at 10 ms", red[1]);
+        std::printf ("      25 ms bursts, ring 10 ms: %.2f dB removed\n", red[0]);
+        // direct mode sees a burst about 20 ms late: it cannot hold very short ones as well as spectral mode
+        check (red[1] < 2.5 && red[0] > red[1] + (direct ? 1.0 : 4.0), "ring 300 ms: 25 ms bursts mostly kept (dB), cut at 10 ms", red[1]);
     }
     // 5. sensitivity: more of it, more reduction; at 0 % music passes
     {
@@ -139,7 +147,7 @@ int main()
     {
         auto x = base; auto a = sine (n, 5000.0, 0.2f);
         for (size_t i = 0; i < n; ++i) x[i] += i < n / 2 ? a[i] : 0.0f;
-        ur::Engine e; ur::Engine::Params p; e.setParams (p); e.prepare (SR); e.setParams (p);
+        ur::Engine e; ur::Engine::Params p; p.direct = direct; e.setParams (p); e.prepare (SR); e.setParams (p);
         auto l = x, r = x; double hz = 0, now = 0;
         for (size_t i = 0; i + 512 <= n; i += 512) { e.process (l.data() + i, r.data() + i, 512); if (i < n / 2) { hz = e.grNowHz.load(); now = e.grNowDb.load(); } }
         check (std::abs (hz - 5000.0) < 60.0 && now > 8.0, "meter: deepest reduction found at 5 kHz (dB)", now);
@@ -263,7 +271,7 @@ int main()
         double swing[2]; int k = 0;
         for (double ms : { 40.0, 200.0 })
         {
-            ur::Engine e; ur::Engine::Params p; p.releaseMs = ms; p.ear = 0; e.setParams (p); e.prepare (SR); e.setParams (p);
+            ur::Engine e; ur::Engine::Params p; p.direct = direct; p.releaseMs = ms; p.ear = 0; e.setParams (p); e.prepare (SR); e.setParams (p);
             auto l = x, r = x; double lo = 99, hi = 0;
             const int bin = (int) std::lround (3500.0 / (SR / 2048));
             for (size_t i = 0; i + 512 <= n; i += 512)
@@ -301,6 +309,64 @@ int main()
         auto q = runEngine (mono (h1), p);
         const double e = bandDb (h1, 2500, 5000, n - lat) - bandDb (q.l, 2500, 5000, n);
         check (e < 1.0, "ear 100 %: harmonics of a held note kept (dB removed)", e);
+    }
+
+    // 16. adaptive margin: eight resonances of the same size are the sound itself; alone, one of them is a fault
+    {
+        auto reso = [&] (std::vector<float> v, int from, int to)
+        {
+            for (int m = from; m < to; ++m)
+            {
+                const double f = 2000 * std::pow (5.0, (m + 0.5) / 8), w = 2 * ur::kPi * f / SR, al = std::sin (w) / 40;
+                double y1 = 0, y2 = 0, x1 = 0, x2 = 0; (void) x1;
+                for (auto& q : v) { const double y = (al * q - al * x2 + 2 * std::cos (w) * y1 - (1 - al) * y2) / (1 + al); x2 = x1; x1 = q; y2 = y1; y1 = y; q += 2.5f * (float) y; }
+            }
+            return v;
+        };
+        double red[2][2];
+        for (int many = 0; many < 2; ++many)
+            for (int ad = 0; ad < 2; ++ad)
+            {
+                auto x = reso (base, many ? 0 : 3, many ? 8 : 4);
+                ur::Engine::Params p; p.adaptive = ad == 1; p.ear = 0;
+                p.direct = direct;
+                ur::Engine e; e.setParams (p); e.prepare (SR);
+                auto l = x, r = x; double sum = 0; int cnt = 0;
+                for (size_t i = 0; i + 512 <= n; i += 512) { e.process (l.data() + i, r.data() + i, 512); if (i > n / 2) { sum += e.grNowDb.load(); ++cnt; } }
+                red[many][ad] = sum / cnt;                 // mean of the deepest reduction
+            }
+        std::printf ("      eight: fixed %.2f adaptive %.2f / one: fixed %.2f adaptive %.2f\n", red[1][0], red[1][1], red[0][0], red[0][1]);
+        check (red[1][1] < 0.6 * red[1][0], "adaptive: a sound made of resonances is mostly kept (dB)", red[1][1]);
+        check (red[0][1] > 0.75 * red[0][0], "adaptive: a single resonance is still treated (dB)", red[0][1]);
+    }
+}
+
+int main()
+{
+    suite();
+    direct = false;
+    suite();
+
+    const size_t n = (size_t) (SR * 3.0);
+    // direct: no latency, and the sound is untouched when nothing is to be done
+    {
+        auto x = noise (n, 0.1f, 21); auto l = x, r = x;
+        ur::Engine e; ur::Engine::Params p; p.depthDb = 0; e.setParams (p); e.prepare (SR); e.process (l.data(), r.data(), (int) n);
+        check (e.latency() == 0 && maxErr (l, x, 0, 0) < 1e-7, "direct: zero latency, exact at depth 0 (max error x1e6)", 1e6 * maxErr (l, x, 0, 0));
+    }
+    // changing engine, channels, width and range while playing: no blow-up, no jump beyond the level of the sound
+    {
+        auto x = noise (n, 0.05f, 22); auto a = sine (n, 5000.0, 0.2f); for (size_t i = 0; i < n; ++i) x[i] += a[i];
+        float in = 0; for (float v : x) in = std::max (in, std::abs (v));
+        auto l = x, r = x; ur::Engine e; ur::Engine::Params p; e.setParams (p); e.prepare (SR);
+        std::mt19937 g (5); float mx = 0;
+        for (size_t i = 0; i + 256 <= n; i += 256)
+        {
+            if (i / 256 % 12 == 0) { p.direct = g() % 2; p.diffuse = g() % 3 == 0; p.channels = (int) (g() % 4); p.wide = g() % 2; p.lo = 300 + g() % 3000; p.depthDb = g() % 24; p.ringMs = 10 + g() % 100; }
+            e.setParams (p); e.process (l.data() + i, r.data() + i, 256);
+            for (size_t j = i; j < i + 256; ++j) mx = std::max (mx, std::max (std::abs (l[j]), std::abs (r[j])));
+        }
+        check (mx < 1.5f * in, "everything moved while playing: peak against the input (x)", mx / in);
     }
 
     std::printf (failures ? "\n%d test(s) failed\n" : "\nall tests passed\n", failures);
